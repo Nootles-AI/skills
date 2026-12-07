@@ -1,0 +1,7 @@
+{
+  "name": "nootles",
+  "description": "Turn a request into a real, editable Nootles project — docs, diagrams, mockups and spreadsheets — opened from a link with no account needed.",
+  "author": { "name": "Nootles" },
+  "homepage": "https://nootles.com",
+  "repository": "https://github.com/Nootles-AI/claude"
+}

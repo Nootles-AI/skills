@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "nootles",
+  "owner": { "name": "Nootles" },
+  "metadata": {
+    "description": "Nootles for Claude: documents, diagrams, canvas boards and spreadsheets you can open, edit and share."
+  },
+  "plugins": [
+    {
+      "name": "nootles",
+      "source": "./plugins/nootles",
+      "description": "Turn a request into a real, editable Nootles project — docs, diagrams, mockups and spreadsheets — opened from a link with no account needed.",
+      "author": { "name": "Nootles" },
+      "homepage": "https://nootles.com",
+      "category": "productivity",
+      "tags": ["documents", "diagrams", "flowcharts", "mockups", "spreadsheets"]
+    }
+  ]
+}
