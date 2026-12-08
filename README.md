@@ -14,7 +14,7 @@ When you want to keep it, **Save and share** in Nootles signs you in and moves t
 ### Claude Code
 
 ```
-/plugin marketplace add Nootles-AI/claude
+/plugin marketplace add Nootles-AI/skills
 /plugin install nootles@nootles
 ```
 
@@ -25,7 +25,7 @@ Then ask for something visual, like *"make me an architecture doc for our auth f
 ### Codex
 
 ```bash
-npx skills add Nootles-AI/claude --skill nootles -g -a codex -y
+npx skills add Nootles-AI/skills --skill nootles -g -a codex -y
 ```
 
 This puts the skill in `~/.agents/skills/nootles`, where Codex finds it. Start a new session, check it's listed under `/skills`, then ask for something visual. Codex's sandbox keeps commands off the network by default, so it asks before the skill's script reaches Nootles; allow it.
@@ -33,7 +33,7 @@ This puts the skill in `~/.agents/skills/nootles`, where Codex finds it. Start a
 ### Cursor
 
 ```bash
-npx skills add Nootles-AI/claude --skill nootles -g -a cursor -y
+npx skills add Nootles-AI/skills --skill nootles -g -a cursor -y
 ```
 
 Cursor reads skills from `~/.agents/skills` too. Skills run in Agent mode: start a new Agent chat and ask for something visual. Run `npx skills update` now and then for updates.
@@ -43,7 +43,7 @@ Cursor reads skills from `~/.agents/skills` too. Skills run in Agent mode: start
 Copy the skill folder into your agent's skills directory: `~/.claude/skills` for Claude Code (use `plugins/nootles/skills/nootles`), `~/.agents/skills` for Codex, `~/.cursor/skills` for Cursor (use `skills/nootles` for both):
 
 ```bash
-git clone --depth 1 https://github.com/Nootles-AI/claude.git /tmp/nootles-skill
+git clone --depth 1 https://github.com/Nootles-AI/skills.git /tmp/nootles-skill
 mkdir -p ~/.agents/skills && cp -R /tmp/nootles-skill/skills/nootles ~/.agents/skills/nootles
 ```
 
