@@ -20,7 +20,7 @@ const USAGE = [
   "Usage: publish.mjs [--title <title>] [--kind doc|canvas|sheet] [--file <path>] [--draft] [--endpoint <url>] [--no-open]",
   "       publish.mjs --add-to <token> [--title <title>] [--kind doc|canvas|sheet] [--file <path>]",
   "       publish.mjs --update <token> [--page <pageId>] [--title <title>] [--file <path>]",
-  "       publish.mjs --status <token> [--wait]",
+  "       publish.mjs --status <token> [--wait] [--agent claude|codex|cursor]",
   "       publish.mjs --look <token> [--page <pageId>]",
   "       publish.mjs --grammar [--examples]",
   "",
@@ -31,7 +31,8 @@ const USAGE = [
   "--add-to adds another page to the same draft (a sheet or a canvas beside a document) and prints { pageId, pageUrl }.",
   "--update revises the draft's first page, or the one --page names.",
   "--status prints { claimed, pageUrl, pages, mcp }. The first status after the user saves the draft connects",
-  "the Nootles MCP server to Claude Code (`claude mcp add`, user scope) with a key for their account.",
+  "the Nootles MCP server to the agent --agent names (Claude Code by default; Codex's config.toml, Cursor's",
+  "mcp.json) with a key for their account.",
   "--wait polls until the draft is saved (up to 15 minutes).",
   "--look renders the draft in headless Chrome and prints { shots: [{ path, of }] }: a PNG of each diagram",
   "on a document page, or of each frame on a canvas page, as a person sees it. Needs Chrome and Node 22+.",
@@ -39,7 +40,7 @@ const USAGE = [
 ].join("\n");
 
 function parseArgs(argv) {
-  const out = { endpoint: DEFAULT_ENDPOINT, open: true, wait: false, draft: false };
+  const out = { endpoint: DEFAULT_ENDPOINT, open: true, wait: false, draft: false, agent: "claude" };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--title") out.title = argv[++i];
@@ -58,6 +59,7 @@ function parseArgs(argv) {
     else if (arg === "--no-open") out.open = false;
     else if (arg === "--wait") out.wait = true;
     else if (arg === "--draft") out.draft = true;
+    else if (arg === "--agent") out.agent = argv[++i];
     else if (arg === "--help" || arg === "-h") {
       console.log(USAGE);
       process.exit(0);
@@ -151,21 +153,56 @@ async function call(url, init) {
 
 /**
  * The key a saved draft handed over, kept for its host, and Nootles' MCP server
- * added to Claude Code with it — so the key goes from the server to this machine
- * without ever being printed into a conversation.
+ * added to the agent that published it — so the key goes from the server to this
+ * machine without ever being printed into a conversation.
  */
-async function connect(host, mcp) {
+async function connect(host, mcp, agent) {
   await writeSecret(KEY_PATH, { host, url: mcp.url, key: mcp.key, savedAt: Date.now() });
   try {
-    await run("claude", ["mcp", "remove", "nootles", "-s", "user"]).catch(() => {});
-    await run("claude", [
-      "mcp", "add", "--transport", "http", "-s", "user", "nootles", mcp.url,
-      "--header", `Authorization: Bearer ${mcp.key}`,
-    ]);
+    if (agent === "codex") await connectCodex(mcp);
+    else if (agent === "cursor") await connectCursor(mcp);
+    else {
+      await run("claude", ["mcp", "remove", "nootles", "-s", "user"]).catch(() => {});
+      await run("claude", [
+        "mcp", "add", "--transport", "http", "-s", "user", "nootles", mcp.url,
+        "--header", `Authorization: Bearer ${mcp.key}`,
+      ]);
+    }
     return "connected";
-  } catch {
-    return `saved in ${KEY_PATH}; the claude CLI was not found to connect it`;
+  } catch (error) {
+    return `saved in ${KEY_PATH}; could not connect ${agent}: ${error.message}`;
   }
+}
+
+/** Codex's own config.toml, its `[mcp_servers.nootles]` table (and any table under it) replaced. */
+async function connectCodex(mcp) {
+  const path = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
+  const lines = (await readFile(path, "utf8").catch(() => "")).split("\n");
+  const kept = [];
+  let ours = false;
+  for (const line of lines) {
+    const table = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/.exec(line);
+    if (table) ours = /^mcp_servers\.("?)nootles\1(\.|$)/.test(table[1]);
+    if (!ours) kept.push(line);
+  }
+  const body = kept.join("\n").replace(/\n*$/, "");
+  const table = [
+    "[mcp_servers.nootles]",
+    `url = ${JSON.stringify(mcp.url)}`,
+    `http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${mcp.key}`)} }`,
+  ].join("\n");
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${body ? `${body}\n\n` : ""}${table}\n`, { mode: 0o600 });
+}
+
+/** Cursor's user-level mcp.json, its `nootles` server set and every other entry kept. */
+async function connectCursor(mcp) {
+  const path = join(homedir(), ".cursor", "mcp.json");
+  const text = await readFile(path, "utf8").catch(() => null);
+  const config = text === null ? {} : JSON.parse(text);
+  config.mcpServers = { ...config.mcpServers, nootles: { url: mcp.url, headers: { Authorization: `Bearer ${mcp.key}` } } };
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** A Chrome-family browser to render with: CHROME_PATH, else the usual places. */
@@ -346,6 +383,7 @@ async function look(url) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (!["claude", "codex", "cursor"].includes(args.agent)) throw new Error(`Unknown --agent: ${args.agent}`);
   const host = args.endpoint.replace(/\/+$/, "").replace(/\/drafts$/, "");
   const endpoint = `${host}/drafts`;
 
@@ -378,7 +416,7 @@ async function main() {
       });
       if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
       if (data.claimed || !args.wait || Date.now() > deadline) {
-        const mcp = data.mcp ? await connect(host, data.mcp) : undefined;
+        const mcp = data.mcp ? await connect(host, data.mcp, args.agent) : undefined;
         const pages = (data.pages ?? []).map((p) => ({ pageId: p.pageId, title: p.title, kind: p.kind ?? "doc", pageUrl: p.pageUrl }));
         console.log(JSON.stringify({ url: data.url, claimed: data.claimed, pageUrl: data.pageUrl, pages, ...(mcp ? { mcp } : {}) }, null, 2));
         return;

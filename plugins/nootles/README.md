@@ -1,17 +1,17 @@
-# Nootles for Claude
+# Nootles for Claude Code, Codex and Cursor
 
-Ask Claude for an architecture doc, a flowchart, a UI mockup, a trip plan or a budget, and get back a link to a real, editable Nootles project. No account is needed to open it, edit it or pass it on.
+Ask your coding agent for an architecture doc, a flowchart, a UI mockup, a trip plan or a budget, and get back a link to a real, editable Nootles project. No account is needed to open it, edit it or pass it on.
 
 - **Documents** with headings, lists, toggles, code, math, maps, music, albums and video
 - **Diagrams and flowcharts**, drawn as editable shapes on the page
 - **Canvas boards** for mockups and wide layouts
 - **Spreadsheets** with real formulas
 
-When you want to keep it, **Save and share** in Nootles signs you in and moves the project into your account. From then on, Claude publishes straight into your account through the Nootles MCP server, which the skill connects for you.
+When you want to keep it, **Save and share** in Nootles signs you in and moves the project into your account. From then on, the agent publishes straight into your account through the Nootles MCP server, which the skill connects for you.
 
 ## Install
 
-In Claude Code:
+### Claude Code
 
 ```
 /plugin marketplace add Nootles-AI/claude
@@ -22,24 +22,40 @@ Updates come from this repository. Claude Code doesn't auto-update third-party p
 
 Then ask for something visual, like *"make me an architecture doc for our auth flow, with a diagram"*.
 
-### Without the plugin system
-
-Copy the skill folder into your skills directory:
+### Codex
 
 ```bash
-git clone https://github.com/Nootles-AI/claude.git
-cp -R claude/plugins/nootles/skills/nootles ~/.claude/skills/nootles
+npx skills add Nootles-AI/claude --skill nootles -g -a codex -y
+```
+
+This puts the skill in `~/.agents/skills/nootles`, where Codex finds it. Start a new session, check it's listed under `/skills`, then ask for something visual. Codex's sandbox keeps commands off the network by default, so it asks before the skill's script reaches Nootles; allow it.
+
+### Cursor
+
+```bash
+npx skills add Nootles-AI/claude --skill nootles -g -a cursor -y
+```
+
+Cursor reads skills from `~/.agents/skills` too. Skills run in Agent mode: start a new Agent chat and ask for something visual. Run `npx skills update` now and then for updates.
+
+### Without an installer
+
+Copy the skill folder into your agent's skills directory: `~/.claude/skills` for Claude Code (use `plugins/nootles/skills/nootles`), `~/.agents/skills` for Codex, `~/.cursor/skills` for Cursor (use `skills/nootles` for both):
+
+```bash
+git clone --depth 1 https://github.com/Nootles-AI/claude.git /tmp/nootles-skill
+mkdir -p ~/.agents/skills && cp -R /tmp/nootles-skill/skills/nootles ~/.agents/skills/nootles
 ```
 
 ## What it does on your machine
 
 The skill runs one script, `scripts/publish.mjs` (Node 18 or later, no dependencies). It:
 
-- sends the page Claude wrote to `https://hooks.nootles.com/drafts`, and opens the new draft in your default browser (not over SSH, in CI or with no display; `--no-open` turns it off);
+- sends the page the agent wrote to `https://hooks.nootles.com/drafts`, and opens the new draft in your default browser (not over SSH, in CI or with no display; `--no-open` turns it off);
 - keeps each draft's edit token in `~/.config/nootles/draft-tokens.json`;
 - fetches Nootles' drawing grammar from `https://hooks.nootles.com/drafts/grammar` before drawing;
-- to check its own drawings, renders a draft in headless Chrome (Chrome, Chromium, Edge or Brave; Node 22 or later) and saves screenshots to your temp folder, which Claude then reads;
-- once you save a draft, stores a key for your account in `~/.config/nootles/mcp-key.json` and runs `claude mcp add` to connect the Nootles MCP server. You can disconnect it at any time in Nootles under **Settings → Agents**.
+- to check its own drawings, renders a draft in headless Chrome (Chrome, Chromium, Edge or Brave; Node 22 or later) and saves screenshots to your temp folder, which the agent then reads;
+- once you save a draft, stores a key for your account in `~/.config/nootles/mcp-key.json` and connects the Nootles MCP server: `claude mcp add` in Claude Code, `[mcp_servers.nootles]` in `~/.codex/config.toml` in Codex, `mcpServers.nootles` in `~/.cursor/mcp.json` in Cursor. You can disconnect it at any time in Nootles under **Settings → Agents**.
 
 Drafts nobody saves are deleted after 14 days.
 

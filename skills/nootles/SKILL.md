@@ -1,0 +1,324 @@
+---
+name: nootles
+description: Generate rich, interactive ephemeral Nootles documents, diagrams, canvas boards, and spreadsheets without requiring an account. Use when the user wants a visual architecture doc, system diagram, flowchart, UI mockup, interactive canvas, structured spec, trip or event plan, or spreadsheet they can open, edit, and optionally save or share in Nootles.
+---
+
+# Nootles Artifact Skill
+
+Publish an interactive, editable Nootles project and open it in the user's browser. It opens as a
+one-page project in the full Nootles workspace, with no account needed to read or edit: whoever
+has the link edits the same live page. The user signs in only when they choose to **Save**,
+**Share**, or ask the **Nootles assistant**, and the project becomes theirs.
+
+A Nootles page is not a Markdown file. It mixes prose, live diagrams, app mockups, maps, music,
+video, photo albums, toggles, checklists, code, math and spreadsheets, all in one editable surface.
+Use that range. A page that is only headings and bullets wastes the medium.
+
+## Publishing
+
+`<skill-dir>` in every command below is the folder this SKILL.md is in: write its absolute path.
+Each command reaches `hooks.nootles.com`, so it needs network access; in a sandbox, ask to run it outside.
+
+1. Write the page body as **NML HTML** (grammar below).
+2. Pipe it into `<skill-dir>/scripts/publish.mjs` (the script beside this file), or write it to a temporary file and pass `--file`:
+
+```bash
+node "<skill-dir>/scripts/publish.mjs" --title "Auth Architecture" --kind doc <<'EOF'
+<p>How a request is authenticated, from the browser to the services behind the gateway.</p>
+<h2>The flow</h2>
+<nt-diagram style="min-height: 200px">…</nt-diagram>
+EOF
+```
+
+3. The script opens the draft in the user's default browser, prints
+   `{ "url", "token", "pageUrl", "expiresAt", "opened" }`, and remembers the draft's edit token on
+   this machine. (Once a saved draft has connected this machine, it prints
+   `{ "owned": true, "pageUrl", "opened" }` instead; see "Once connected".)
+4. With `"opened": true`, tell the user it's open in their browser, and give the `url` once, as
+   the link to come back to or pass on. With `"opened": false` (no browser on this machine, or
+   `--no-open`), give them the `url` to open. To revise the same draft, publish the whole body again with
+   `--update <token>`. Only what you changed since your last publish lands: anything the user
+   edited in the meantime stays, and a tab they have open shows the revision as it arrives.
+
+```bash
+node "<skill-dir>/scripts/publish.mjs" --update <token> --title "Auth Architecture" --file /tmp/draft.html
+```
+
+`--kind` is `doc` (default), `canvas` (the page is one infinite board), or `sheet` (a spreadsheet).
+An unsaved draft lasts 14 days from its last publish.
+
+### More than one page
+
+A draft is a project, and it can hold more pages. Add one when the work genuinely splits:
+- a **sheet** for numbers that compute (the budget behind a plan, a comparison table with
+  formulas);
+- a **canvas** for a large diagram or a set of app screens that wants an infinite board;
+- a second **document** for a separate concern (an appendix, a runbook, meeting notes).
+
+Keep them in the same draft only when they belong to the same project. Something unrelated is a
+new draft. Don't split one coherent page just to have more pages.
+
+```bash
+node "<skill-dir>/scripts/publish.mjs" --add-to <token> --kind sheet --title "Budget" --file /tmp/budget.html
+```
+
+It prints `{ "pageId", "pageUrl" }` and opens nothing: the page is added to the draft already open
+in the user's browser, where **Find** (⌘K) lists every page. Tell them its title. Revise any page with
+`--update <token> --page <pageId>` (without `--page`, `--update` revises the first page).
+`--status <token>` lists every page, including any the user added.
+
+### After the user saves it
+
+When the user saves the draft (**Save and share**, or asking the Nootles assistant), it becomes a
+project in their own account: the same page, at the same `pageUrl`. The save also gives the agent
+that published it a connection to that account.
+
+1. Run `node "<skill-dir>/scripts/publish.mjs" --status <token> --wait --agent <agent>`, where `<agent>` is
+   `codex` in Codex and `cursor` in Cursor. It waits until the draft is saved, then connects the
+   **Nootles MCP server** to that agent by itself (Codex's `~/.codex/config.toml`, Cursor's
+   `~/.cursor/mcp.json`) with a key for the account. The key goes from Nootles to this machine without being printed. The output
+   says `"mcp": "connected"`.
+2. The `nootles` MCP tools load in the next session; in Cursor they may need turning on under
+   **Settings → MCP**. If they don't appear, ask the user to restart the agent.
+3. Keep editing the saved page with `read_doc` and `edit_doc`, passing the `pageUrl` as `doc`. An MCP
+   edit arrives as a proposal the user keeps or discards in Nootles; say so when you make one.
+   `--update` on a saved draft answers `"claimed": true` and changes nothing.
+
+### Once connected
+
+From then on, `publish.mjs` publishes **straight into the user's account**: the same command and
+the same HTML, but the output is `{ "owned": true, "pageUrl" }`, a real project with no draft to
+save. It opens in their browser as a new draft does; with `"opened": false`, give them the
+`pageUrl`. Revise it through MCP (`read_doc`, `edit_doc`), not `--update`.
+It counts against their plan's project limit; if that's reached, say so. `--draft` publishes a draft
+anyway. If the user disconnects the skill in Settings → Agents, `publish.mjs` notices and goes back to
+drafts.
+
+### The title is `--title`, never the body
+
+The page title is drawn from `--title`, above the body. **Do not start the body with an `<h1>`
+that repeats it**, or the reader sees the title twice. Open with a sentence or two that says what
+the page is, then use `<h2>` for sections and `<h3>` below them. Use `<h1>` only for a top-level
+part of a very long page.
+
+## Make it visual
+
+Reach for a picture wherever one explains better than words:
+
+- **Flowcharts** for processes, decisions, user journeys and state machines.
+- **Architecture and system diagrams** for services, data flow and dependencies.
+- **UI mockups** for screens, components and onboarding flows: real-looking screens built with
+  flex and grid layouts, not grey boxes. They go on a canvas page beside the document (see
+  Diagrams), drawn at full size.
+- **Timelines, org charts, comparisons, mind maps and sketches**. Anything with a shape.
+
+A good page usually has at least one diagram. Make each one look designed: aligned, evenly
+spaced, consistently styled and legible at a glance. Never draw with ASCII characters. Read the
+grammar before you draw, and look at what you drew before you hand it over (see Diagrams).
+
+## Show what Nootles can hold, where it fits
+
+Nootles has blocks most tools don't. Use them when the content calls for them, and don't force
+them in:
+
+| When the page involves… | Use |
+| --- | --- |
+| places: a trip, an offsite, venues, an office move | `<nt-location>` place cards with a live map |
+| music: a playlist, a launch party, a mood or reference track | `<audio>` (a Spotify, Apple Music or SoundCloud player) |
+| a talk, a demo, a tutorial or reference video | `<video>` (a YouTube or Vimeo player) |
+| photos: mood boards, inspiration, a product gallery | `<nt-album>` (a photo grid) or a single `<img>` |
+| details the reader may skip: FAQs, appendices, open questions | `<details>` toggles |
+| tasks, checklists, trackers | a checklist, or `<nt-check>` boxes in a table |
+| numbers that compute: budgets, estimates, forecasts | a sheet (`--kind sheet`) with live formulas |
+| formulas, code | `<nt-math-block>`, `<nt-code-block>` |
+
+A trip plan with place cards on a map and a playlist for the drive, or a design brief with a
+mood-board album and a mockup, shows off what a static doc cannot.
+
+**Every URL and coordinate must be real.** You have no catalogue of track ids, video ids, photo
+URLs or coordinates, so a value written from memory is almost always a page that doesn't exist,
+and it shows up broken in front of the reader. Look each one up (web search, or a page you can
+fetch) and copy it exactly as found. If you can't verify one, leave that block out rather than
+guess.
+
+## Document grammar (`--kind doc`)
+
+You may omit `<nt-document>`; bare blocks are wrapped for you. These are the only blocks: any
+other element (`<aside>`, `<figure>`, `<dl>`, a callout `<div>`) is discarded, and so is text that
+isn't inside one of them.
+
+```html
+<p>Prose with <strong>bold</strong>, <em>italic</em>, <u>underline</u>, <s>struck</s>,
+  <code>inline code</code>, <a href="https://example.com">a link</a> and <nt-math>E = mc^2</nt-math>.</p>
+<h2>Section</h2>
+<h3>Subsection</h3>
+<ul><li>Bullets</li></ul>
+<ol><li>Steps</li></ol>
+<ul data-kind="check"><li>To do</li><li checked="true">Done</li></ul>
+<blockquote>One line of quoted text.</blockquote>
+<hr>
+<details><summary>A toggle</summary><p>Folded content: any blocks.</p></details>
+<table>
+  <tr><th>Task</th><th>Owner</th><th>Done</th></tr>
+  <tr><td>Draft</td><td>Sam</td><td><nt-check checked="true"></nt-check></td></tr>
+</table>
+<nt-code-block language="typescript">const token = await getToken();</nt-code-block>
+<nt-math-block><nt-math-line>\sum_{i=1}^{n} x_i</nt-math-line></nt-math-block>
+```
+
+- A `<blockquote>` or a `<summary>` holds one line of inline text.
+- A to-do list is `<ul data-kind="check">`, with `checked="true"` on each finished item. Inside
+  a table cell or a sentence, a box to tick is `<nt-check></nt-check>` (`<nt-check checked="true"></nt-check>` when ticked).
+  Never use ☐ or ☑ characters: they look right and never tick.
+- A table cell holds inline text, or one `<p>` per line.
+- In inline `<code>` and `<nt-math>`, write `<` as `&lt;` and `&` as `&amp;`. Code blocks need no
+  escaping.
+
+### Media and places
+
+Each is a block of its own, never inside a `<p>`.
+
+```html
+<img src="https://…/photo.jpg" alt="What it shows">
+
+<nt-album cols="3">
+  <img src="https://…/one.jpg">
+  <img src="https://…/two.jpg">
+  <img src="https://…/three.jpg">
+</nt-album>
+
+<audio src="https://open.spotify.com/track/…" title="Song — Artist"></audio>
+
+<video src="https://www.youtube.com/watch?v=…" title="Talk title — Speaker"></video>
+
+<nt-location name="Ferry Building" address="1 Ferry Building, San Francisco, CA" at="37.7955,-122.3937">
+  <note>Why this place, in your own words.</note>
+</nt-location>
+```
+
+- `<audio>`: a track's page on Spotify, Apple Music or SoundCloud, or a direct audio file URL.
+  Always say in `title` what is playing.
+- `<video>`: a YouTube or Vimeo page, or a direct video file URL.
+- `<nt-location>`: `at` is `latitude,longitude`. The card draws a map there, beside the name,
+  the address and your note. Write a card per place, with a line of prose between cards saying
+  why each is there.
+- `<nt-album>`: two or more direct image URLs, in a grid of `cols` columns.
+
+## Diagrams
+
+A diagram is HTML and CSS, laid out by the browser exactly as a web page is. Write it the way you
+would write a good web page, and every part of it stays an editable shape the user can select,
+restyle and drag.
+
+### Read the grammar first
+
+Before you draw, get the grammar from Nootles itself. It is the same one the app's own assistant
+draws with, and it is always current:
+
+```bash
+node "<skill-dir>/scripts/publish.mjs" --grammar
+```
+
+For a screen, a mockup, a dashboard or a landing page, add `--examples`. You get worked examples
+of a desktop app, two phone screens and a website, each with the plan it was drawn from. Follow
+the grammar. Where it and this file differ, the grammar wins. If it can't be fetched, the rules
+below are enough for simple diagrams.
+
+### Where a drawing goes
+
+- **In a document**, a diagram is `<nt-diagram style="min-height: …">`: a band **720px wide** in
+  the text's column. Anything drawn past 720px is scaled down until it fits, words and all, so
+  design within 0–720px. This suits flowcharts, architecture, timelines, one phone screen (390px
+  wide), or one compact component.
+- **Screens go on a canvas page.** Put two or more screens, or anything desktop-sized (a web page,
+  a dashboard, a desktop app), on a canvas page with `--add-to <token> --kind canvas`. Its root is
+  `<nt-board>`, a board with no width limit, where each screen is a `data-frame` with a
+  `data-name`, 100px apart, read left to right. Nothing there is scaled. Name the canvas page in the
+  document ("the screens are on the *Screens* page") rather than squeezing them into the column.
+
+### Let the browser size things
+
+This matters more than anything else for mockups: **state a size only when the thing really has
+one.**
+
+- A phone is 390×844, an icon 16×16, an avatar 32×32. Those are fixed.
+- A frame, a card, a panel, a list or a form has **no height**. Leave it out and it grows to hold
+  its content, so nothing is clipped and nothing leaves dead space.
+- A label or a button **hugs its words**: `width: max-content` (with padding), or `flex: none` in
+  a row, so it never wraps into two lines. A paragraph takes a px width and `height: fit-content`.
+- Inside a flex or grid layout, children state no position: `flex: 1 0 0` fills, `align-self:
+  stretch` fills across, `gap` spaces them.
+
+Fixed sizes are guesses about how wide words will be, and guesses are how words wrap and buttons
+clip.
+
+### Look before you hand it over
+
+You can't see the page, but you can look at it. After publishing anything with a diagram:
+
+```bash
+node "<skill-dir>/scripts/publish.mjs" --look <token> [--page <pageId>]
+```
+
+It renders the draft in headless Chrome and prints `{ "shots": [{ "path", "of" }] }`: a PNG of
+each diagram on a document page, or of the whole board and each frame on a canvas page, at the
+size a person sees them. **Read every image.** Check for words that wrap or are cut off, frames
+that clip, things that overlap or crowd, misalignment, uneven spacing and unreadable contrast.
+Fix what's wrong and publish again with `--update`. Two rounds is usually enough. Pass `--page`
+for a page added with `--add-to`. If `--look` fails (no Chrome, Node older than 22), say so and
+hand the page over anyway.
+
+### The essentials
+
+- Every element has a unique `data-id`. All appearance is inline `style`: no classes and no
+  scripts.
+- `<div>` is every box. `<img style="object-fit: cover">` is a picture. `<svg>` is anything drawn:
+  an icon, a curve, a chart line. `<nt-edge from="a" to="b">label</nt-edge>` is a connector,
+  written after the boxes it joins.
+- A box placed freely states `position: absolute; left; top` in px from its parent. A box with
+  `display: flex | grid` lays out its children.
+- A box's words are its own content, centred with `display: flex; align-items: center;
+  justify-content: center`. Never lay words over an empty box.
+- `data-shape="ellipse"`, or `data-shape="polygon" data-sides="4"` for a diamond, gives shapes a
+  rectangle can't be.
+
+### The look
+
+What the user asked for wins: a brand, a product's own idiom, dark mode. Otherwise work neutral,
+flat and quiet: white surfaces, `#f2f2f0` fills, `#d8d8d4` lines, `#2b2b28` text, labels 12–13px,
+one accent colour at most and used for meaning, 8px spacing steps, and 40px between unrelated
+things.
+
+### Example: a flowchart
+
+```html
+<nt-diagram style="min-height: 330px">
+  <div data-id="start" data-shape="ellipse" style="position: absolute; left: 270px; top: 24px; width: 180px; height: 44px; background: #2b2b28; color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500">Order placed</div>
+  <div data-id="check" data-shape="polygon" data-sides="4" style="position: absolute; left: 290px; top: 104px; width: 140px; height: 84px; background: #ffffff; border: 1px solid #d8d8d4; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #2b2b28">In stock?</div>
+  <div data-id="ship" style="position: absolute; left: 80px; top: 236px; width: 180px; height: 52px; background: #e8f1ea; border: 1px solid #b9d3bf; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #2b2b28">Ship today</div>
+  <div data-id="back" style="position: absolute; left: 460px; top: 236px; width: 200px; height: 52px; background: #f2f2f0; border: 1px solid #d8d8d4; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #2b2b28">Backorder and notify</div>
+  <nt-edge data-id="e1" from="start" to="check"></nt-edge>
+  <nt-edge data-id="e2" from="check" to="ship" data-from-side="left" data-to-side="top">Yes</nt-edge>
+  <nt-edge data-id="e3" from="check" to="back" data-from-side="right" data-to-side="top">No</nt-edge>
+</nt-diagram>
+```
+
+
+## Spreadsheets (`--kind sheet`)
+
+Each tab is a `<table sheet="Tab Name">` holding literal inputs or Excel-style A1 formulas:
+
+```html
+<table sheet="Budget">
+  <tr><th>Item</th><th>Monthly</th><th>Annual</th></tr>
+  <tr><td>Hosting</td><td>120</td><td>=B2*12</td></tr>
+  <tr><td>Database</td><td>85</td><td>=B3*12</td></tr>
+  <tr><td>Total</td><td>=SUM(B2:B3)</td><td>=SUM(C2:C3)</td></tr>
+</table>
+```
+
+## Configuration
+
+The script publishes to `https://hooks.nootles.com` (Nootles' HTTP host). Set `NOOTLES_DRAFTS_URL`,
+or pass `--endpoint <url>`, for another deployment, such as `http://127.0.0.1:<port>` for a local
+backend.
