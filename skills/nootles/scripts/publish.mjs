@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -15,6 +16,8 @@ const DIR = join(homedir(), ".config", "nootles");
 const CACHE_PATH = join(DIR, "draft-tokens.json");
 /** The MCP key a saved draft handed over: which host it is for, and the key. Never printed. */
 const KEY_PATH = join(DIR, "mcp-key.json");
+/** This machine's anonymous id, so Nootles can count the people using the skill, not just the pages. */
+const INSTALL_PATH = join(DIR, "install.json");
 
 const USAGE = [
   "Usage: publish.mjs [--title <title>] [--project <name>] [--kind doc|canvas|sheet] [--file <path>] [--draft] [--endpoint <url>] [--no-open]",
@@ -40,10 +43,13 @@ const USAGE = [
   "--look renders the draft in headless Chrome and prints { shots: [{ path, of }] }: a PNG of each diagram",
   "on a document page, or of each frame on a canvas page, as a person sees it. Needs Chrome and Node 22+.",
   "--grammar prints how to draw a diagram, from the Nootles app itself; --examples adds worked examples.",
+  "",
+  "A new page carries this machine's random install id and the agent's name, so Nootles can count the skill's use.",
+  "DO_NOT_TRACK=1 or NOOTLES_TELEMETRY=0 leaves both out.",
 ].join("\n");
 
 function parseArgs(argv) {
-  const out = { endpoint: DEFAULT_ENDPOINT, open: true, wait: false, draft: false, agent: "claude" };
+  const out = { endpoint: DEFAULT_ENDPOINT, open: true, wait: false, draft: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--title") out.title = argv[++i];
@@ -106,10 +112,42 @@ async function editTokenFor(token, explicit) {
   return editToken;
 }
 
+/** The agent running this, by what each sets in its shell: Claude Code, Cursor, or Codex. */
+function agentOf() {
+  const env = process.env;
+  if (env.CLAUDECODE) return "claude";
+  if (env.CURSOR_AGENT) return "cursor";
+  if (Object.keys(env).some((name) => name.startsWith("CODEX_"))) return "codex";
+  return "other";
+}
+
+/** Whether the person asked tools not to report their use: `DO_NOT_TRACK`, or `NOOTLES_TELEMETRY=0`. */
+function optedOut() {
+  const env = process.env;
+  const off = (value) => ["0", "false", "off"].includes((value ?? "").toLowerCase());
+  return (env.DO_NOT_TRACK !== undefined && env.DO_NOT_TRACK !== "" && !off(env.DO_NOT_TRACK)) || off(env.NOOTLES_TELEMETRY);
+}
+
+/**
+ * Who is publishing, for Nootles to count the skill's use: this machine's
+ * random id, made once, and the agent. Nothing else about the machine or the
+ * person — and nothing at all when they opted out.
+ */
+async function caller(agent) {
+  if (optedOut()) return {};
+  let install = (await readJson(INSTALL_PATH))?.id;
+  if (typeof install !== "string") {
+    install = randomUUID();
+    await writeSecret(INSTALL_PATH, { id: install }).catch(() => {});
+  }
+  return { install, agent };
+}
+
 /** Whether a browser opened here would be in front of the person: not over SSH, in CI, or on a headless Linux. */
 function hasBrowser() {
   const env = process.env;
-  if (env.SSH_CONNECTION || env.SSH_TTY || env.CI) return false;
+  // Cursor's agent shell sets CI=1 on a desktop with a browser in front of the person.
+  if (env.SSH_CONNECTION || env.SSH_TTY || (env.CI && !env.CURSOR_AGENT)) return false;
   if (process.platform === "linux") return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
   return process.platform === "darwin" || process.platform === "win32";
 }
@@ -388,7 +426,12 @@ async function look(url) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (!["claude", "codex", "cursor"].includes(args.agent)) throw new Error(`Unknown --agent: ${args.agent}`);
+  if (args.agent !== undefined && !["claude", "codex", "cursor"].includes(args.agent)) {
+    throw new Error(`Unknown --agent: ${args.agent}`);
+  }
+  const detected = agentOf();
+  /** The agent --status connects: the one named, else the one running this, else Claude Code. */
+  const connectTo = args.agent ?? (detected === "other" ? "claude" : detected);
   const host = args.endpoint.replace(/\/+$/, "").replace(/\/drafts$/, "");
   const endpoint = `${host}/drafts`;
 
@@ -432,7 +475,7 @@ async function main() {
       });
       if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
       if (data.claimed || !args.wait || Date.now() > deadline) {
-        const mcp = data.mcp ? await connect(host, data.mcp, args.agent) : undefined;
+        const mcp = data.mcp ? await connect(host, data.mcp, connectTo) : undefined;
         const pages = (data.pages ?? []).map((p) => ({ pageId: p.pageId, title: p.title, kind: p.kind ?? "doc", pageUrl: p.pageUrl }));
         console.log(JSON.stringify({ url: data.url, claimed: data.claimed, pageUrl: data.pageUrl, pages, ...(mcp ? { mcp } : {}) }, null, 2));
         return;
@@ -450,6 +493,7 @@ async function main() {
   };
   /** The project's own name, which only a new draft or project takes. */
   const project = args.project !== undefined ? { project: args.project } : {};
+  const who = await caller(args.agent ?? detected);
 
   if (args.addTo) {
     const editToken = await editTokenFor(args.addTo, args.editToken);
@@ -490,7 +534,7 @@ async function main() {
     const { response, data } = await call(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${held.key}` },
-      body: JSON.stringify({ ...payload, ...project }),
+      body: JSON.stringify({ ...payload, ...project, ...who }),
     });
     if (response.ok) {
       const opened = args.open ? await openInBrowser(data.pageUrl) : false;
@@ -507,7 +551,7 @@ async function main() {
   const { response, data } = await call(endpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...payload, ...project }),
+    body: JSON.stringify({ ...payload, ...project, ...who }),
   });
   if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
   await saveEditToken(data.token, data.editToken, data.pageUrl);

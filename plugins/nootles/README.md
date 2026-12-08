@@ -59,6 +59,10 @@ The skill runs one script, `scripts/publish.mjs` (Node 18 or later, no dependenc
 
 Drafts nobody saves are deleted after 14 days.
 
+### Usage counts
+
+So Nootles can count how many people use the skill, each new page it publishes carries a random id made once for your machine (kept in `~/.config/nootles/install.json`) and the agent's name (Claude Code, Codex or Cursor). Nothing else about you or your machine is sent. Set `DO_NOT_TRACK=1` or `NOOTLES_TELEMETRY=0` to leave both out. A draft opened in the browser is measured as the Nootles app measures any visit, session replay included.
+
 ## Updates
 
 This repository is published automatically from the Nootles app's own source, so the skill always matches what the app understands. Changes made here directly are overwritten by the next release.
