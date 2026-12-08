@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -16,12 +17,15 @@ const CACHE_PATH = join(DIR, "draft-tokens.json");
 const KEY_PATH = join(DIR, "mcp-key.json");
 
 const USAGE = [
-  "Usage: publish.mjs [--title <title>] [--kind doc|canvas|sheet] [--file <path>] [--draft] [--endpoint <url>] [--open]",
+  "Usage: publish.mjs [--title <title>] [--kind doc|canvas|sheet] [--file <path>] [--draft] [--endpoint <url>] [--no-open]",
   "       publish.mjs --add-to <token> [--title <title>] [--kind doc|canvas|sheet] [--file <path>]",
   "       publish.mjs --update <token> [--page <pageId>] [--title <title>] [--file <path>]",
   "       publish.mjs --status <token> [--wait]",
+  "       publish.mjs --look <token> [--page <pageId>]",
+  "       publish.mjs --grammar [--examples]",
   "",
-  "Reads NML HTML from --file or stdin.",
+  "Reads NML HTML from --file or stdin. A new draft or project opens in the default browser, unless --no-open",
+  "or there is no browser here (a remote shell, CI, Linux with no display); the output's `opened` says which.",
   "Publishing prints { url, token, pageUrl } for a draft — or, once a saved draft has connected",
   "Nootles to this machine, { owned: true, pageUrl }: a real project in that account (--draft forces a draft).",
   "--add-to adds another page to the same draft (a sheet or a canvas beside a document) and prints { pageId, pageUrl }.",
@@ -29,10 +33,13 @@ const USAGE = [
   "--status prints { claimed, pageUrl, pages, mcp }. The first status after the user saves the draft connects",
   "the Nootles MCP server to Claude Code (`claude mcp add`, user scope) with a key for their account.",
   "--wait polls until the draft is saved (up to 15 minutes).",
+  "--look renders the draft in headless Chrome and prints { shots: [{ path, of }] }: a PNG of each diagram",
+  "on a document page, or of each frame on a canvas page, as a person sees it. Needs Chrome and Node 22+.",
+  "--grammar prints how to draw a diagram, from the Nootles app itself; --examples adds worked examples.",
 ].join("\n");
 
 function parseArgs(argv) {
-  const out = { endpoint: DEFAULT_ENDPOINT, open: false, wait: false, draft: false };
+  const out = { endpoint: DEFAULT_ENDPOINT, open: true, wait: false, draft: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--title") out.title = argv[++i];
@@ -42,9 +49,13 @@ function parseArgs(argv) {
     else if (arg === "--add-to") out.addTo = argv[++i];
     else if (arg === "--page") out.page = argv[++i];
     else if (arg === "--status") out.status = argv[++i];
+    else if (arg === "--look") out.look = argv[++i];
+    else if (arg === "--grammar") out.grammar = true;
+    else if (arg === "--examples") out.examples = true;
     else if (arg === "--edit-token") out.editToken = argv[++i];
     else if (arg === "--endpoint") out.endpoint = argv[++i];
     else if (arg === "--open") out.open = true;
+    else if (arg === "--no-open") out.open = false;
     else if (arg === "--wait") out.wait = true;
     else if (arg === "--draft") out.draft = true;
     else if (arg === "--help" || arg === "-h") {
@@ -88,14 +99,42 @@ async function editTokenFor(token, explicit) {
   return editToken;
 }
 
+/** Whether a browser opened here would be in front of the person: not over SSH, in CI, or on a headless Linux. */
+function hasBrowser() {
+  const env = process.env;
+  if (env.SSH_CONNECTION || env.SSH_TTY || env.CI) return false;
+  if (process.platform === "linux") return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
+  return process.platform === "darwin" || process.platform === "win32";
+}
+
+/**
+ * Opens `url` in the default browser, and says whether it did: the opener's own
+ * exit, or — one that is still running after a moment, as some do while the
+ * browser starts — taken as opened and left to finish on its own.
+ */
 function openInBrowser(url) {
-  const cmd =
+  if (!hasBrowser()) return Promise.resolve(false);
+  const [cmd, cmdArgs] =
     process.platform === "darwin"
       ? ["open", [url]]
       : process.platform === "win32"
         ? ["cmd", ["/c", "start", "", url]]
         : ["xdg-open", [url]];
-  execFile(cmd[0], cmd[1], () => {});
+  return new Promise((resolve) => {
+    const child = spawn(cmd, cmdArgs, { stdio: "ignore", detached: true });
+    const wait = setTimeout(() => {
+      child.unref();
+      resolve(true);
+    }, 3000);
+    child.on("error", () => {
+      clearTimeout(wait);
+      resolve(false);
+    });
+    child.on("exit", (code) => {
+      clearTimeout(wait);
+      resolve(code === 0);
+    });
+  });
 }
 
 async function call(url, init) {
@@ -129,10 +168,206 @@ async function connect(host, mcp) {
   }
 }
 
+/** A Chrome-family browser to render with: CHROME_PATH, else the usual places. */
+function findChrome() {
+  const named = process.env.CHROME_PATH;
+  if (named && existsSync(named)) return named;
+  const places =
+    process.platform === "darwin"
+      ? ["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser"].map(
+          (app) => `/Applications/${app}.app/Contents/MacOS/${app}`,
+        )
+      : process.platform === "win32"
+        ? [
+            `${process.env.PROGRAMFILES}\\Google\\Chrome\\Application\\chrome.exe`,
+            `${process.env["PROGRAMFILES(X86)"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
+          ]
+        : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
+  return places.find((place) => existsSync(place)) ?? null;
+}
+
+/** The few DevTools calls `look` needs, over the page's own socket. */
+function devtools(socketUrl) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(socketUrl);
+    const waiting = new Map();
+    let next = 0;
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      const call = waiting.get(message.id);
+      if (!call) return;
+      waiting.delete(message.id);
+      if (message.error) call.reject(new Error(message.error.message));
+      else call.resolve(message.result);
+    };
+    socket.onerror = () => reject(new Error("Could not reach the headless browser."));
+    socket.onopen = () =>
+      resolve({
+        send: (method, params = {}) =>
+          new Promise((ok, fail) => {
+            const id = ++next;
+            waiting.set(id, { resolve: ok, reject: fail });
+            socket.send(JSON.stringify({ id, method, params }));
+          }),
+        close: () => socket.close(),
+      });
+  });
+}
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The draft drawn as a person sees it, one PNG per diagram (a document page)
+ * or per frame (a canvas page), for the model to look at what it made — words
+ * that wrap, a frame that clips, a row that crowds — the way a browser preview
+ * shows anyone writing HTML. The app's own controls are hidden from the shots.
+ */
+async function look(url) {
+  if (typeof WebSocket === "undefined") throw new Error("--look needs Node 22 or later.");
+  const chrome = findChrome();
+  if (!chrome) throw new Error("--look needs Chrome (or Chromium, Edge, Brave); set CHROME_PATH to use another.");
+  const profile = join(tmpdir(), `nootles-look-profile-${process.pid}`);
+  const browser = spawn(
+    chrome,
+    [
+      "--headless=new",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--hide-scrollbars",
+      "--window-size=1440,1000",
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let said = "";
+      const fail = setTimeout(() => reject(new Error("The headless browser did not start.")), 20000);
+      browser.stderr.on("data", (chunk) => {
+        said += chunk;
+        const found = /DevTools listening on ws:\/\/[^:]+:(\d+)\//.exec(said);
+        if (found) {
+          clearTimeout(fail);
+          resolve(found[1]);
+        }
+      });
+      browser.on("exit", () => reject(new Error("The headless browser stopped before it started.")));
+    });
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const tab = targets.find((target) => target.type === "page");
+    const page = await devtools(tab.webSocketDebuggerUrl);
+    const evaluate = async (expression) =>
+      (await page.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+    const size = (width, height) =>
+      page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await size(1440, 1000);
+    await page.send("Page.navigate", { url });
+
+    // Drawn: the page's blocks are in, nothing is still a skeleton, and the fonts are loaded.
+    const deadline = Date.now() + 45000;
+    for (;;) {
+      const ready = await evaluate(
+        `document.fonts.status === "loaded" && !!document.querySelector(".ProseMirror") && !document.querySelector("[aria-busy=true], .nt-skeleton")`,
+      ).catch(() => false);
+      if (ready) break;
+      if (Date.now() > deadline) throw new Error("The draft did not finish loading.");
+      await pause(500);
+    }
+    await pause(1500);
+    await evaluate(`(() => {
+      const style = document.createElement("style");
+      style.textContent = ".nt-corner, .nt-format-bar, .nt-chat-card, .nt-chat-bubble, .nt-toolbar-dock, .nt-rail-float, nextjs-portal { display: none !important }";
+      document.head.append(style);
+    })()`);
+
+    const out = join(tmpdir(), `nootles-look-${Date.now()}`);
+    await mkdir(out, { recursive: true });
+    const shots = [];
+    const shoot = async (name, clip, of) => {
+      const { data } = await page.send("Page.captureScreenshot", {
+        format: "png",
+        ...(clip ? { clip: { ...clip, scale: 1 } } : {}),
+      });
+      const path = join(out, `${name}.png`);
+      await writeFile(path, Buffer.from(data, "base64"));
+      shots.push({ path, of });
+    };
+    const rects = (selector) =>
+      evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height, scale: el.offsetWidth ? r.width / el.offsetWidth : 1,
+          name: el.dataset.name || el.dataset.id || "" };
+      })`);
+    const fit = async () => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await page.send("Input.dispatchKeyEvent", {
+          type, modifiers: 8, key: "!", code: "Digit1", windowsVirtualKeyCode: 49,
+        });
+      }
+      await pause(900);
+    };
+
+    if (await evaluate(`!!document.querySelector(".nt-canvas-board")`)) {
+      // A board: fit it, then widen the window until a fit is close to life size, so each frame reads as drawn.
+      const frames = ".nt-canvas-board .nt-canvas-scene > .nt-node";
+      await fit();
+      const first = await rects(frames);
+      const scale = Math.min(1, ...first.map((frame) => frame.scale));
+      if (scale < 0.98) {
+        await size(Math.min(5000, Math.ceil(1440 / scale)), Math.min(5000, Math.ceil(1000 / scale)));
+        await pause(600);
+        await fit();
+      }
+      await shoot("board", null, "the whole board");
+      for (const [i, frame] of (await rects(frames)).entries()) {
+        await shoot(`frame-${i + 1}`, frame, `frame "${frame.name}"`);
+      }
+    } else {
+      // A document: each diagram in turn, scrolled into view and taken at its band.
+      const count = await evaluate(`document.querySelectorAll(".nt-canvas:not(.nt-canvas-board)").length`);
+      for (let i = 0; i < count; i++) {
+        await evaluate(
+          `document.querySelectorAll(".nt-canvas:not(.nt-canvas-board)")[${i}].scrollIntoView({ block: "start" })`,
+        );
+        await pause(500);
+        const rect = (await rects(".nt-canvas:not(.nt-canvas-board)"))[i];
+        await shoot(`diagram-${i + 1}`, rect, `diagram ${i + 1} of ${count}`);
+      }
+    }
+    page.close();
+    return shots;
+  } finally {
+    browser.kill();
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const host = args.endpoint.replace(/\/+$/, "").replace(/\/drafts$/, "");
   const endpoint = `${host}/drafts`;
+
+  if (args.grammar) {
+    const response = await fetch(`${endpoint}/grammar${args.examples ? "?examples=1" : ""}`);
+    if (!response.ok) throw new Error(`Could not fetch the grammar (${response.status}).`);
+    process.stdout.write(await response.text());
+    return;
+  }
+
+  if (args.look) {
+    const editToken = await editTokenFor(args.look, args.editToken);
+    const { response, data } = await call(`${endpoint}?token=${encodeURIComponent(args.look)}`, {
+      headers: { authorization: `Bearer ${editToken}` },
+    });
+    if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
+    if (data.claimed) throw new Error("This draft has been saved; look at it in the user's account instead.");
+    const url = args.page ? `${data.url}?page=${encodeURIComponent(args.page)}` : data.url;
+    const shots = await look(url);
+    console.log(JSON.stringify({ shots }, null, 2));
+    return;
+  }
 
   if (args.status) {
     const editToken = await editTokenFor(args.status, args.editToken);
@@ -202,8 +437,8 @@ async function main() {
       body: JSON.stringify(payload),
     });
     if (response.ok) {
-      if (args.open) openInBrowser(data.pageUrl);
-      console.log(JSON.stringify({ owned: true, pageUrl: data.pageUrl }, null, 2));
+      const opened = args.open ? await openInBrowser(data.pageUrl) : false;
+      console.log(JSON.stringify({ owned: true, pageUrl: data.pageUrl, opened }, null, 2));
       return;
     }
     if (response.status !== 401 && response.status !== 403) {
@@ -220,8 +455,8 @@ async function main() {
   });
   if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
   await saveEditToken(data.token, data.editToken, data.pageUrl);
-  if (args.open) openInBrowser(data.url);
-  console.log(JSON.stringify({ url: data.url, token: data.token, pageUrl: data.pageUrl, expiresAt: data.expiresAt }, null, 2));
+  const opened = args.open ? await openInBrowser(data.url) : false;
+  console.log(JSON.stringify({ url: data.url, token: data.token, pageUrl: data.pageUrl, expiresAt: data.expiresAt, opened }, null, 2));
 }
 
 main().catch((err) => {

@@ -35,8 +35,10 @@ cp -R claude/plugins/nootles/skills/nootles ~/.claude/skills/nootles
 
 The skill runs one script, `scripts/publish.mjs` (Node 18 or later, no dependencies). It:
 
-- sends the page Claude wrote to `https://hooks.nootles.com/drafts`;
+- sends the page Claude wrote to `https://hooks.nootles.com/drafts`, and opens the new draft in your default browser (not over SSH, in CI or with no display; `--no-open` turns it off);
 - keeps each draft's edit token in `~/.config/nootles/draft-tokens.json`;
+- fetches Nootles' drawing grammar from `https://hooks.nootles.com/drafts/grammar` before drawing;
+- to check its own drawings, renders a draft in headless Chrome (Chrome, Chromium, Edge or Brave; Node 22 or later) and saves screenshots to your temp folder, which Claude then reads;
 - once you save a draft, stores a key for your account in `~/.config/nootles/mcp-key.json` and runs `claude mcp add` to connect the Nootles MCP server. You can disconnect it at any time in Nootles under **Settings → Agents**.
 
 Drafts nobody saves are deleted after 14 days.

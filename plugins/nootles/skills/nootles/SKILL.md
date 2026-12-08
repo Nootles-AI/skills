@@ -5,7 +5,7 @@ description: Generate rich, interactive ephemeral Nootles documents, diagrams, c
 
 # Nootles Artifact Skill
 
-Publish an interactive, editable Nootles project and hand the user a link. It opens as a
+Publish an interactive, editable Nootles project and open it in the user's browser. It opens as a
 one-page project in the full Nootles workspace, with no account needed to read or edit: whoever
 has the link edits the same live page. The user signs in only when they choose to **Save**,
 **Share**, or ask the **Nootles assistant**, and the project becomes theirs.
@@ -27,10 +27,13 @@ node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --title "Auth Architecture" --kin
 EOF
 ```
 
-3. The script prints `{ "url", "token", "pageUrl", "expiresAt" }` and remembers the draft's edit
-   token on this machine. (Once a saved draft has connected this machine, it prints
-   `{ "owned": true, "pageUrl" }` instead; see "Once connected".)
-4. Give the user the `url`. To revise the same draft, publish the whole body again with
+3. The script opens the draft in the user's default browser, prints
+   `{ "url", "token", "pageUrl", "expiresAt", "opened" }`, and remembers the draft's edit token on
+   this machine. (Once a saved draft has connected this machine, it prints
+   `{ "owned": true, "pageUrl", "opened" }` instead; see "Once connected".)
+4. With `"opened": true`, tell the user it's open in their browser, and give the `url` once, as
+   the link to come back to or pass on. With `"opened": false` (no browser on this machine, or
+   `--no-open`), give them the `url` to open. To revise the same draft, publish the whole body again with
    `--update <token>`. Only what you changed since your last publish lands: anything the user
    edited in the meantime stays, and a tab they have open shows the revision as it arrives.
 
@@ -56,8 +59,8 @@ new draft. Don't split one coherent page just to have more pages.
 node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --add-to <token> --kind sheet --title "Budget" --file /tmp/budget.html
 ```
 
-It prints `{ "pageId", "pageUrl" }`. The new page appears in the user's open tab, and once a draft
-has more than one page its sidebar opens to show them. Revise any page with
+It prints `{ "pageId", "pageUrl" }` and opens nothing: the page is added to the draft already open
+in the user's browser, where **Find** (⌘K) lists every page. Tell them its title. Revise any page with
 `--update <token> --page <pageId>` (without `--page`, `--update` revises the first page).
 `--status <token>` lists every page, including any the user added.
 
@@ -81,7 +84,8 @@ that published it a connection to that account.
 
 From then on, `publish.mjs` publishes **straight into the user's account**: the same command and
 the same HTML, but the output is `{ "owned": true, "pageUrl" }`, a real project with no draft to
-save. Give the user the `pageUrl`. Revise it through MCP (`read_doc`, `edit_doc`), not `--update`.
+save. It opens in their browser as a new draft does; with `"opened": false`, give them the
+`pageUrl`. Revise it through MCP (`read_doc`, `edit_doc`), not `--update`.
 It counts against their plan's project limit; if that's reached, say so. `--draft` publishes a draft
 anyway. If the user disconnects Claude in Settings → Agents, `publish.mjs` notices and goes back to
 drafts.
@@ -99,12 +103,14 @@ Reach for a picture wherever one explains better than words:
 
 - **Flowcharts** for processes, decisions, user journeys and state machines.
 - **Architecture and system diagrams** for services, data flow and dependencies.
-- **UI mockups** for screens, components and onboarding flows: real-looking app screens built
-  with flex layouts, not grey boxes.
+- **UI mockups** for screens, components and onboarding flows: real-looking screens built with
+  flex and grid layouts, not grey boxes. They go on a canvas page beside the document (see
+  Diagrams), drawn at full size.
 - **Timelines, org charts, comparisons, mind maps and sketches**. Anything with a shape.
 
 A good page usually has at least one diagram. Make each one look designed: aligned, evenly
-spaced, consistently styled and legible at a glance. Never draw with ASCII characters.
+spaced, consistently styled and legible at a glance. Never draw with ASCII characters. Read the
+grammar before you draw, and look at what you drew before you hand it over (see Diagrams).
 
 ## Show what Nootles can hold, where it fits
 
@@ -196,96 +202,88 @@ Each is a block of its own, never inside a `<p>`.
 
 ## Diagrams
 
-A diagram is plain HTML and CSS, laid out by the browser exactly as a web page is, and every
-part of it stays an editable shape: selectable, restylable and draggable.
+A diagram is HTML and CSS, laid out by the browser exactly as a web page is. Write it the way you
+would write a good web page, and every part of it stays an editable shape the user can select,
+restyle and drag.
 
-- On a document page, the root is `<nt-diagram style="min-height: 320px">`: a band 720px wide,
-  in the text's column. Keep every box between left 0 and 720px. Nothing is wide: a drawing that
-  reaches past 720px is scaled down, words and all, until it fits. Leave 24px above the first box.
-- On a canvas page (`--kind canvas`), the root is `<nt-board>`: an infinite board with no width
-  or height. Place frames anywhere, 100px apart.
+### Read the grammar first
 
-### Elements
+Before you draw, get the grammar from Nootles itself. It is the same one the app's own assistant
+draws with, and it is always current:
 
-- `<div>`: every box: a rectangle, a card, a group, a frame, a row of things.
-- `<img src="…" style="…; object-fit: cover">`: a picture.
-- `<svg>`: a drawn shape or an icon (see Drawing).
-- `<nt-edge data-id="e1" from="a" to="b">label</nt-edge>`: a connector between two boxes,
-  routed and re-routed automatically. Write edges after the boxes, and join only ids that exist.
-  `data-from-side` and `data-to-side` (`top`, `right`, `bottom`, `left`) pin which side it uses.
-
-Every element carries a unique `data-id`. All appearance is inline `style`: no classes, no
-scripts, no `<style>` except for `@keyframes`.
-
-### Placement and layout
-
-- A box placed freely states `position: absolute; left; top; width; height` in px from its
-  parent (or from the root).
-- A box with `display: flex` or `display: grid` lays out its own children: they state no
-  position, only a size if they need one. Use `gap`, `padding`, `align-items`,
-  `justify-content`, `flex: 1 0 0` (fill), `grid-template-columns` and the rest as in CSS.
-- Use flex or grid whenever things are evenly spaced: rows, columns, cards, an app's screen.
-  Use `left`/`top` where the arrangement is the meaning, as in a flowchart.
-- `<div data-frame data-name="Home" style="…; overflow: hidden">` marks a place rather than a
-  shape: a phone screen, an artboard, a slide.
-- `data-name` names a box in the layers panel. Name frames and anything important.
-
-### Words belong to the box
-
-A box's words are its own content: `<div data-id="s1" style="…">Order received</div>`. Centre
-them with `display: flex; align-items: center; justify-content: center`. Never lay a box of words
-over an empty box. Inside a box, use `b`, `i`, `u`, `span style`, `p`, `ul`/`li`, `br`.
-Typography is CSS: `font-family` (any Google font loads by name), `font-size`, `font-weight`,
-`line-height`, `letter-spacing`, `text-transform`.
-
-### Shapes a box can't be
-
-```html
-<div data-id="o1" data-shape="ellipse" style="…">Start</div>
-<div data-id="d1" data-shape="polygon" data-sides="4" style="…">In stock?</div>
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --grammar
 ```
 
-A 4-sided polygon is the diamond for a flowchart's decisions, 3 sides is a triangle and 6 a
-hexagon. Paint them with `background` and `border` like any box. There are also
-`data-shape="star" data-points="5"` and `data-shape="arc" data-start="0" data-sweep="270" data-inner="0.6"`
-(a pie or a donut).
+For a screen, a mockup, a dashboard or a landing page, add `--examples`. You get worked examples
+of a desktop app, two phone screens and a website, each with the plan it was drawn from. Follow
+the grammar. Where it and this file differ, the grammar wins. If it can't be fetched, the rules
+below are enough for simple diagrams.
 
-### Drawing
+### Where a drawing goes
 
-Reach for a box first. Draw with an inline `<svg>` what boxes can't be: a curve, an icon, a
-logo, a silhouette, a chart line. Use one svg per thing you can name, placed like a box and
-drawn in its viewBox:
+- **In a document**, a diagram is `<nt-diagram style="min-height: …">`: a band **720px wide** in
+  the text's column. Anything drawn past 720px is scaled down until it fits, words and all, so
+  design within 0–720px. This suits flowcharts, architecture, timelines, one phone screen (390px
+  wide), or one compact component.
+- **Screens go on a canvas page.** Put two or more screens, or anything desktop-sized (a web page,
+  a dashboard, a desktop app), on a canvas page with `--add-to <token> --kind canvas`. Its root is
+  `<nt-board>`, a board with no width limit, where each screen is a `data-frame` with a
+  `data-name`, 100px apart, read left to right. Nothing there is scaled. Name the canvas page in the
+  document ("the screens are on the *Screens* page") rather than squeezing them into the column.
 
-```html
-<svg data-id="p1" viewBox="0 0 80 30" style="position: absolute; left: 120px; top: 70px; width: 80px; height: 30px; fill: none; stroke: #2b2b28; stroke-width: 2; stroke-linecap: round"><path d="M 0 30 C 20 -10 60 -10 80 30"/></svg>
+### Let the browser size things
+
+This matters more than anything else for mockups: **state a size only when the thing really has
+one.**
+
+- A phone is 390×844, an icon 16×16, an avatar 32×32. Those are fixed.
+- A frame, a card, a panel, a list or a form has **no height**. Leave it out and it grows to hold
+  its content, so nothing is clipped and nothing leaves dead space.
+- A label or a button **hugs its words**: `width: max-content` (with padding), or `flex: none` in
+  a row, so it never wraps into two lines. A paragraph takes a px width and `height: fit-content`.
+- Inside a flex or grid layout, children state no position: `flex: 1 0 0` fills, `align-self:
+  stretch` fills across, `gap` spaces them.
+
+Fixed sizes are guesses about how wide words will be, and guesses are how words wrap and buttons
+clip.
+
+### Look before you hand it over
+
+You can't see the page, but you can look at it. After publishing anything with a diagram:
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --look <token> [--page <pageId>]
 ```
 
-An arrow that points at something (rather than joining two boxes) is an svg with no height and
-`data-end-cap="line-arrow"`, turned with `transform: rotate(…)`. An svg holds no words: put a
-caption in a box beside it.
+It renders the draft in headless Chrome and prints `{ "shots": [{ "path", "of" }] }`: a PNG of
+each diagram on a document page, or of the whole board and each frame on a canvas page, at the
+size a person sees them. **Read every image.** Check for words that wrap or are cut off, frames
+that clip, things that overlap or crowd, misalignment, uneven spacing and unreadable contrast.
+Fix what's wrong and publish again with `--update`. Two rounds is usually enough. Pass `--page`
+for a page added with `--add-to`. If `--look` fails (no Chrome, Node older than 22), say so and
+hand the page over anyway.
 
-### Effects and motion
+### The essentials
 
-`box-shadow`, `filter: blur()`, `backdrop-filter: blur()`, gradients in `background`, and
-`border-radius` all work as in CSS. Animate with ordinary `@keyframes` in a `<style>` and an
-`animation` on each moving shape, inside a frame. It plays in the editor.
+- Every element has a unique `data-id`. All appearance is inline `style`: no classes and no
+  scripts.
+- `<div>` is every box. `<img style="object-fit: cover">` is a picture. `<svg>` is anything drawn:
+  an icon, a curve, a chart line. `<nt-edge from="a" to="b">label</nt-edge>` is a connector,
+  written after the boxes it joins.
+- A box placed freely states `position: absolute; left; top` in px from its parent. A box with
+  `display: flex | grid` lays out its children.
+- A box's words are its own content, centred with `display: flex; align-items: center;
+  justify-content: center`. Never lay words over an empty box.
+- `data-shape="ellipse"`, or `data-shape="polygon" data-sides="4"` for a diamond, gives shapes a
+  rectangle can't be.
 
 ### The look
 
-What the user asked for wins. If they name a brand, a product or dark mode, build that, and put
-the surface colour on the root. Otherwise, work neutral, flat and quiet:
-
-- Neutral box: `background: #f2f2f0; border: 1px solid #d8d8d4; border-radius: 10px; color: #2b2b28; font-size: 13px`.
-- Surfaces are `#ffffff`, lines `#d8d8d4`, text `#2b2b28`.
-- Labels are 12–13px. Headings in a mockup can be larger.
-- A label stays on one line unless you mean it to wrap. Give its box room: at least
-  0.62 × font-size × the label's characters, plus its horizontal padding, plus 24px. At 13px that is
-  about 8px a character: "Backorder and notify" (20 characters) needs a box 184px wide or more. When
-  a label would be longer than its box can be, shorten the label, not the box.
-- Give each diagram one accent colour at most, used for meaning (the happy path, the new
-  service), not decoration.
-- Align to a grid, keep spacing consistent (8px steps), keep 40px between unrelated things,
-  and size boxes to their words.
+What the user asked for wins: a brand, a product's own idiom, dark mode. Otherwise work neutral,
+flat and quiet: white surfaces, `#f2f2f0` fills, `#d8d8d4` lines, `#2b2b28` text, labels 12–13px,
+one accent colour at most and used for meaning, 8px spacing steps, and 40px between unrelated
+things.
 
 ### Example: a flowchart
 
@@ -301,34 +299,6 @@ the surface colour on the root. Otherwise, work neutral, flat and quiet:
 </nt-diagram>
 ```
 
-### Example: an app mockup
-
-A phone screen is a frame laid out with flex, so its contents stay aligned when edited:
-
-```html
-<nt-diagram style="min-height: 560px">
-  <div data-id="phone" data-frame data-name="Home" style="position: absolute; left: 200px; top: 24px; width: 320px; height: 520px; background: #ffffff; border: 1px solid #d8d8d4; border-radius: 28px; overflow: hidden; display: flex; flex-direction: column; gap: 16px; padding: 28px 20px; box-shadow: 0 12px 32px rgba(0,0,0,0.08)">
-    <div data-id="greet" data-name="Greeting" style="font-size: 22px; font-weight: 600; color: #2b2b28">Good morning, Ada</div>
-    <div data-id="card" data-name="Balance card" style="height: 120px; border-radius: 16px; background: linear-gradient(135deg, #2b2b28 0%, #4a4a44 100%); color: #ffffff; display: flex; flex-direction: column; justify-content: space-between; padding: 18px">
-      <div data-id="cardLabel" style="font-size: 12px; opacity: 0.7">Balance</div>
-      <div data-id="cardValue" style="font-size: 28px; font-weight: 600">$4,280.00</div>
-    </div>
-    <div data-id="row" data-name="Actions" style="display: flex; gap: 12px">
-      <div data-id="send" style="flex: 1 0 0; height: 44px; border-radius: 12px; background: #f2f2f0; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; color: #2b2b28">Send</div>
-      <div data-id="request" style="flex: 1 0 0; height: 44px; border-radius: 12px; background: #f2f2f0; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; color: #2b2b28">Request</div>
-    </div>
-    <div data-id="recentTitle" style="margin-top: 8px; font-size: 13px; font-weight: 600; color: #2b2b28">Recent</div>
-    <div data-id="list" data-name="Transactions" style="display: flex; flex-direction: column">
-      <div data-id="tx1" style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #ececea; font-size: 13px; color: #2b2b28"><span>Coffee Lab</span><span>−$4.50</span></div>
-      <div data-id="tx2" style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #ececea; font-size: 13px; color: #2b2b28"><span>Salary</span><span>+$3,200.00</span></div>
-      <div data-id="tx3" style="display: flex; justify-content: space-between; padding: 12px 0; font-size: 13px; color: #2b2b28"><span>Metro card</span><span>−$30.00</span></div>
-    </div>
-  </div>
-</nt-diagram>
-```
-
-On a canvas page, put several screens side by side on the `<nt-board>`, 100px apart, each a
-`data-frame` with `data-name`, so the whole flow reads left to right.
 
 ## Spreadsheets (`--kind sheet`)
 
