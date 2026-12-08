@@ -22,6 +22,7 @@ const USAGE = [
   "       publish.mjs --update <token> [--page <pageId>] [--title <title>] [--file <path>]",
   "       publish.mjs --status <token> [--wait] [--agent claude|codex|cursor]",
   "       publish.mjs --look <token> [--page <pageId>]",
+  "       publish.mjs --show <token>",
   "       publish.mjs --grammar [--examples]",
   "",
   "Reads NML HTML from --file or stdin. A new draft or project opens in the default browser, unless --no-open",
@@ -33,6 +34,8 @@ const USAGE = [
   "--status prints { claimed, pageUrl, pages, mcp }. The first status after the user saves the draft connects",
   "the Nootles MCP server to the agent --agent names (Claude Code by default; Codex's config.toml, Cursor's",
   "mcp.json) with a key for their account.",
+  "--show opens a draft (or, once saved, its page) in the browser and prints { url, opened }: publish the first page",
+  "with --no-open, add the rest with --add-to, then --show it, so it opens with every page there.",
   "--wait polls until the draft is saved (up to 15 minutes).",
   "--look renders the draft in headless Chrome and prints { shots: [{ path, of }] }: a PNG of each diagram",
   "on a document page, or of each frame on a canvas page, as a person sees it. Needs Chrome and Node 22+.",
@@ -51,6 +54,7 @@ function parseArgs(argv) {
     else if (arg === "--page") out.page = argv[++i];
     else if (arg === "--status") out.status = argv[++i];
     else if (arg === "--look") out.look = argv[++i];
+    else if (arg === "--show") out.show = argv[++i];
     else if (arg === "--grammar") out.grammar = true;
     else if (arg === "--examples") out.examples = true;
     else if (arg === "--edit-token") out.editToken = argv[++i];
@@ -391,6 +395,17 @@ async function main() {
     const response = await fetch(`${endpoint}/grammar${args.examples ? "?examples=1" : ""}`);
     if (!response.ok) throw new Error(`Could not fetch the grammar (${response.status}).`);
     process.stdout.write(await response.text());
+    return;
+  }
+
+  if (args.show) {
+    const editToken = await editTokenFor(args.show, args.editToken);
+    const { response, data } = await call(`${endpoint}?token=${encodeURIComponent(args.show)}`, {
+      headers: { authorization: `Bearer ${editToken}` },
+    });
+    if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
+    const url = data.claimed ? data.pageUrl : data.url;
+    console.log(JSON.stringify({ url, opened: await openInBrowser(url) }, null, 2));
     return;
   }
 

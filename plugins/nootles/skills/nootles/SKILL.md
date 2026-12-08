@@ -59,8 +59,17 @@ new draft. Don't split one coherent page just to have more pages.
 node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --add-to <token> --kind sheet --title "Budget" --file /tmp/budget.html
 ```
 
-It prints `{ "pageId", "pageUrl" }` and opens nothing: the page is added to the draft already open
-in the user's browser, where **Find** (⌘K) lists every page. Tell them its title. Revise any page with
+It prints `{ "pageId", "pageUrl" }` and opens nothing. **When you know up front that the draft will
+have more than one page, publish the first with `--no-open`, add the rest, then open it once,
+with every page there:**
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --show <token>
+```
+
+It prints `{ "url", "opened" }`; tell the user as you would after a first publish. A draft with more
+than one page shows them all in its sidebar. A page you add later lands in the draft already open in
+their browser, and appears in that sidebar as it arrives; tell them its title. Revise any page with
 `--update <token> --page <pageId>` (without `--page`, `--update` revises the first page).
 `--status <token>` lists every page, including any the user added.
 
