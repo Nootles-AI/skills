@@ -14,9 +14,14 @@ A Nootles page is not a Markdown file. It mixes prose, live diagrams, app mockup
 video, photo albums, toggles, checklists, code, math and spreadsheets, all in one editable surface.
 Use that range. A page that is only headings and bullets wastes the medium.
 
-Two rules decide whether a page is good, and they come before everything else in this file:
-**show it before you say it** ("Make it visual"), and **write like a person, in plain words**
-("Write like a person"). Read both before you write a page.
+Above all, **words and design belong on the same page.** Most tools keep the spec in one place and
+the diagrams and screens in another. In Nootles the flowchart sits under the paragraph that
+explains it, and the screen sits beside the requirement it meets. That's what people should see.
+So one page is the default, and the design goes right where the text talks about it ("One page,
+unless it truly splits").
+
+Two more rules decide whether a page is good: **show it before you say it** ("Make it visual"), and
+**write like a person, in plain words** ("Write like a person"). Read both before you write a page.
 
 ## Publishing
 
@@ -35,10 +40,10 @@ EOF
    `{ "url", "token", "pageUrl", "expiresAt", "opened" }`, and remembers the draft's edit token on
    this machine. (Once a saved draft has connected this machine, it prints
    `{ "owned": true, "pageUrl", "opened" }` instead; see "Once connected".)
-4. With `"opened": true`, tell the user it's open in their browser, and give the `url` once, as
-   the link to come back to or pass on. With `"opened": false` (no browser on this machine, or
-   `--no-open`), give them the `url` to open. To revise the same draft, publish the whole body again with
-   `--update <token>`. Only what you changed since your last publish lands: anything the user
+4. Look at it (`--look`, under Diagrams) and fix what's wrong, then tell the user, as "What to tell
+   the user" below says. With `"opened": true` it's already in their browser; with `"opened": false`
+   (no browser on this machine, or `--no-open`), the link is how they open it. To revise the same
+   draft, publish the whole body again with `--update <token>`. Only what you changed since your last publish lands: anything the user
    edited in the meantime stays, and a tab they have open shows the revision as it arrives.
 
 ```bash
@@ -48,16 +53,52 @@ node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --update <token> --title "Auth Ar
 `--kind` is `doc` (default), `canvas` (the page is one infinite board), or `sheet` (a spreadsheet).
 An unsaved draft lasts 14 days from its last publish.
 
-### More than one page
+### What to tell the user
 
-A draft is a project, and it can hold more pages. Add one when the work genuinely splits:
-- a **sheet** for numbers that compute (the budget behind a plan, a comparison table with
-  formulas);
-- a **canvas** for a large diagram or a set of app screens that wants an infinite board;
-- a second **document** for a separate concern (an appendix, a runbook, meeting notes).
+When it's published, say so in one or two sentences: what you made, and a link to it named by
+its title. Nothing else, unless something needs their attention.
 
-Keep them in the same draft only when they belong to the same project. Something unrelated is a
-new draft. Don't split one coherent page just to have more pages.
+- **Link it by name**, as a Markdown link: `[Cursor-aware autocomplete](https://app.nootles.com/…)`.
+  Never paste a bare URL.
+- **Never explain how it got there.** Drafts, tokens, keys, MCP, "connected", "your account", "not
+  a draft", "straight into", how long it lasts: none of it helps them. Say it only if they ask.
+- **Never hand them a check you can do.** Look at the page yourself first (`--look`) and fix what
+  you see. Only if you truly can't look, say so in a few words: "I couldn't preview the diagram,
+  so give it a glance."
+- **Don't list what's on the page.** They can see it. Mention one thing only if they'd otherwise
+  miss it: "The numbers are on the *Budget* page, so they add up as you change them."
+
+Not this:
+
+> I've put the plan in Nootles and opened it in your browser. Your machine is already connected,
+> so it went straight into your account as a project called Cursor-aware autocomplete, not as a
+> draft: https://app.nootles.com/p/k976htsx…?page=k57715rr…
+>
+> I haven't seen the diagram rendered. The --look screenshot only works on drafts, not on pages
+> in your account, so check that its edges and labels sit cleanly.
+
+This:
+
+> The plan is open in your browser: [Cursor-aware autocomplete](https://app.nootles.com/p/k976htsx…).
+
+### One page, unless it truly splits
+
+Put everything on one document page: the text, and each diagram, screen and table right where the
+text talks about it. A reader scrolling one page through the explanation and the design together
+is the point of Nootles. Never split one piece of work into an "Overview" page, a "Diagrams" page
+and a "Screens" page.
+
+Add a page only when one of these is really true:
+- **Numbers have to compute**, like a budget whose totals change as the user edits it. That's a
+  **sheet**. A table of figures that only needs reading stays in the document.
+- **There are too many screens for the page.** A whole app flow of many screens, or a clickable
+  prototype, wants a **canvas** page's infinite board. One or two screens, even desktop-sized
+  ones, go in the document in a `wide` band (see Diagrams).
+- **It's a separate document** someone will use on its own, like a runbook or meeting notes.
+
+When you add one, the document still shows the key part inline: the main screen, or the budget's
+total, with a line pointing to the rest. Keep pages in the same draft only when they belong to the
+same project. Something unrelated is a new draft.
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --add-to <token> --kind sheet --title "Budget" --file /tmp/budget.html
@@ -98,7 +139,9 @@ that published it a connection to that account.
 From then on, `publish.mjs` publishes **straight into the user's account**: the same command and
 the same HTML, but the output is `{ "owned": true, "pageUrl" }`, a real project with no draft to
 save. It opens in their browser as a new draft does; with `"opened": false`, give them the
-`pageUrl`. Revise it through MCP (`read_doc`, `edit_doc`), not `--update`.
+`pageUrl`. Look at it with `--look --file` (see Diagrams), and revise it through MCP (`read_doc`,
+`edit_doc`), not `--update`. Tell the user about it exactly as you would a draft: the reply above
+doesn't change.
 It counts against their plan's project limit; if that's reached, say so. `--draft` publishes a draft
 anyway. If the user disconnects Claude in Settings → Agents, `publish.mjs` notices and goes back to
 drafts.
@@ -143,8 +186,8 @@ What to draw:
 - **Flowcharts** for processes, decisions, user journeys and state machines.
 - **Architecture and system diagrams** for services, data flow and dependencies.
 - **UI mockups** for screens, components and onboarding flows: real-looking screens built with
-  flex and grid layouts, not grey boxes. They go on a canvas page beside the document (see
-  Diagrams), drawn at full size.
+  flex and grid layouts, not grey boxes. They go in the document, next to the text about them,
+  in a `wide` band when they need the room (see Diagrams).
 - **Timelines, org charts, comparisons, mind maps and sketches**. Anything with a shape.
 
 A good page usually has at least one diagram. Make each one look designed: aligned, evenly
@@ -206,7 +249,7 @@ These read as generated, and readers notice. Leave every one of them out:
 Read the page as the person it's for, who wasn't here. Do they get the point from the first
 screen? Is there a sentence they'd skip? Cut it. Is there a paragraph a diagram, table or
 checklist would show faster? Make it one. Is there a word they'd have to look up? Change it.
-Your message to the user in the chat follows the same rules: a sentence or two, then the link.
+Your message to the user in the chat follows the same rules (see "What to tell the user").
 
 ## Show what Nootles can hold, where it fits
 
@@ -318,15 +361,21 @@ below are enough for simple diagrams.
 
 ### Where a drawing goes
 
-- **In a document**, a diagram is `<nt-diagram style="min-height: …">`: a band **720px wide** in
-  the text's column. Anything drawn past 720px is scaled down until it fits, words and all, so
-  design within 0–720px. This suits flowcharts, architecture, timelines, one phone screen (390px
-  wide), or one compact component.
-- **Screens go on a canvas page.** Put two or more screens, or anything desktop-sized (a web page,
-  a dashboard, a desktop app), on a canvas page with `--add-to <token> --kind canvas`. Its root is
-  `<nt-board>`, a board with no width limit, where each screen is a `data-frame` with a
-  `data-name`, 100px apart, read left to right. Nothing there is scaled. Name the canvas page in the
-  document ("the screens are on the *Screens* page") rather than squeezing them into the column.
+Almost always **in the document**, right under the text it belongs to:
+
+- `<nt-diagram style="min-height: …">` is a band **720px wide**, the text's column. It suits
+  flowcharts, architecture, timelines, one phone screen (390px wide) or a compact component.
+  Design within 0 to 720px: anything wider is scaled down until it fits, words and all.
+- `<nt-diagram wide="pinned" style="min-height: …">` is a band **1200px wide**, centred on the
+  column, from `left: -240px` to `960px`. Use it for a desktop screen (a web page, a dashboard, a
+  desktop app, up to 1200px wide), two phone screens side by side, or a wide architecture
+  diagram. Put a sentence or two of text between wide bands, so the page still reads as a document.
+
+**A canvas page** (`--add-to <token> --kind canvas`) is only for more screens than a page can hold:
+a whole app flow, or a clickable prototype. Its root is `<nt-board>`, a board with no width limit,
+where each screen is a `data-frame` with a `data-name`, 100px apart, read left to right. Even then,
+show the most important screen in the document too, and point to the rest ("every screen is on
+the *Screens* page").
 
 ### Let the browser size things
 
@@ -357,8 +406,19 @@ each diagram on a document page, or of the whole board and each frame on a canva
 size a person sees them. **Read every image.** Check for words that wrap or are cut off, frames
 that clip, things that overlap or crowd, misalignment, uneven spacing and unreadable contrast.
 Fix what's wrong and publish again with `--update`. Two rounds is usually enough. Pass `--page`
-for a page added with `--add-to`. If `--look` fails (no Chrome, Node older than 22), say so and
-hand the page over anyway.
+for a page added with `--add-to`.
+
+A page with no draft to open (one published into the user's account, `"owned": true`, or one you
+changed through MCP) is looked at through the HTML you wrote: pass it instead of a token, with
+the page's kind. It renders a private preview that's gone within the hour, and shows nothing to
+the user.
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --look --file /tmp/plan.html
+```
+
+If `--look` fails (no Chrome, Node older than 22), hand the page over anyway, and say in a few
+words that you couldn't preview it.
 
 ### The essentials
 

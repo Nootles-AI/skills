@@ -25,6 +25,7 @@ const USAGE = [
   "       publish.mjs --update <token> [--page <pageId>] [--title <title>] [--file <path>]",
   "       publish.mjs --status <token> [--wait] [--agent claude|codex|cursor]",
   "       publish.mjs --look <token> [--page <pageId>]",
+  "       publish.mjs --look [--kind doc|canvas] [--file <path>]",
   "       publish.mjs --show <token>",
   "       publish.mjs --grammar [--examples]",
   "",
@@ -42,6 +43,8 @@ const USAGE = [
   "--wait polls until the draft is saved (up to 15 minutes).",
   "--look renders the draft in headless Chrome and prints { shots: [{ path, of }] }: a PNG of each diagram",
   "on a document page, or of each frame on a canvas page, as a person sees it. Needs Chrome and Node 22+.",
+  "--look with no token renders the HTML in --file (or stdin) instead, through a private preview that is",
+  "gone within the hour: how to look at a page published into the user's account, or written through MCP.",
   "--grammar prints how to draw a diagram, from the Nootles app itself; --examples adds worked examples.",
   "",
   "A new page carries this machine's random install id and the agent's name, so Nootles can count the skill's use.",
@@ -60,7 +63,7 @@ function parseArgs(argv) {
     else if (arg === "--add-to") out.addTo = argv[++i];
     else if (arg === "--page") out.page = argv[++i];
     else if (arg === "--status") out.status = argv[++i];
-    else if (arg === "--look") out.look = argv[++i];
+    else if (arg === "--look") out.look = argv[i + 1] && !argv[i + 1].startsWith("-") ? argv[++i] : true;
     else if (arg === "--show") out.show = argv[++i];
     else if (arg === "--grammar") out.grammar = true;
     else if (arg === "--examples") out.examples = true;
@@ -450,6 +453,20 @@ async function main() {
     if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
     const url = data.claimed ? data.pageUrl : data.url;
     console.log(JSON.stringify({ url, opened: await openInBrowser(url) }, null, 2));
+    return;
+  }
+
+  if (args.look === true) {
+    // A page with no draft to open — one in the user's account — looked at through a preview of the same HTML.
+    const content = args.file ? await readFile(args.file, "utf8") : await readStdin();
+    if (!content.trim()) throw new Error("No NML HTML content provided via --file or stdin.");
+    const { response, data } = await call(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content, preview: true, ...(args.kind !== undefined ? { kind: args.kind } : {}) }),
+    });
+    if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
+    console.log(JSON.stringify({ shots: await look(data.url) }, null, 2));
     return;
   }
 
