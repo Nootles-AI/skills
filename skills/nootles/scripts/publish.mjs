@@ -17,7 +17,7 @@ const CACHE_PATH = join(DIR, "draft-tokens.json");
 const KEY_PATH = join(DIR, "mcp-key.json");
 
 const USAGE = [
-  "Usage: publish.mjs [--title <title>] [--kind doc|canvas|sheet] [--file <path>] [--draft] [--endpoint <url>] [--no-open]",
+  "Usage: publish.mjs [--title <title>] [--project <name>] [--kind doc|canvas|sheet] [--file <path>] [--draft] [--endpoint <url>] [--no-open]",
   "       publish.mjs --add-to <token> [--title <title>] [--kind doc|canvas|sheet] [--file <path>]",
   "       publish.mjs --update <token> [--page <pageId>] [--title <title>] [--file <path>]",
   "       publish.mjs --status <token> [--wait] [--agent claude|codex|cursor]",
@@ -47,6 +47,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--title") out.title = argv[++i];
+    else if (arg === "--project") out.project = argv[++i];
     else if (arg === "--kind") out.kind = argv[++i];
     else if (arg === "--file" || arg === "-f") out.file = argv[++i];
     else if (arg === "--update") out.update = argv[++i];
@@ -447,6 +448,8 @@ async function main() {
     ...(args.kind !== undefined ? { kind: args.kind } : {}),
     content,
   };
+  /** The project's own name, which only a new draft or project takes. */
+  const project = args.project !== undefined ? { project: args.project } : {};
 
   if (args.addTo) {
     const editToken = await editTokenFor(args.addTo, args.editToken);
@@ -487,7 +490,7 @@ async function main() {
     const { response, data } = await call(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${held.key}` },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, ...project }),
     });
     if (response.ok) {
       const opened = args.open ? await openInBrowser(data.pageUrl) : false;
@@ -504,7 +507,7 @@ async function main() {
   const { response, data } = await call(endpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, ...project }),
   });
   if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
   await saveEditToken(data.token, data.editToken, data.pageUrl);

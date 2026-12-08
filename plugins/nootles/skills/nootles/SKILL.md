@@ -20,7 +20,7 @@ Use that range. A page that is only headings and bullets wastes the medium.
 2. Pipe it into `${CLAUDE_SKILL_DIR}/scripts/publish.mjs` (the script beside this file), or write it to a temporary file and pass `--file`:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --title "Auth Architecture" --kind doc <<'EOF'
+node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --project "Auth service" --title "Auth Architecture" --kind doc <<'EOF'
 <p>How a request is authenticated, from the browser to the services behind the gateway.</p>
 <h2>The flow</h2>
 <nt-diagram style="min-height: 200px">…</nt-diagram>
@@ -98,6 +98,14 @@ save. It opens in their browser as a new draft does; with `"opened": false`, giv
 It counts against their plan's project limit; if that's reached, say so. `--draft` publishes a draft
 anyway. If the user disconnects Claude in Settings → Agents, `publish.mjs` notices and goes back to
 drafts.
+
+### Name the project with `--project`
+
+A new draft is a project as well as a page, and its name is what the user sees in their list of
+projects once they save it. On the first publish, pass `--project` with a short name for the whole
+piece of work, written as a person would title the folder: "Checkout redesign", "Lisbon trip",
+"Payments migration". Not the page's title when the page is one part of it ("Overview", "Screens"),
+and never generic ("Draft", "Notes", "Untitled"). Left out, the project takes the first page's title.
 
 ### The title is `--title`, never the body
 
