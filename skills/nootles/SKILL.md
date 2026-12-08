@@ -14,6 +14,10 @@ A Nootles page is not a Markdown file. It mixes prose, live diagrams, app mockup
 video, photo albums, toggles, checklists, code, math and spreadsheets, all in one editable surface.
 Use that range. A page that is only headings and bullets wastes the medium.
 
+Two rules decide whether a page is good, and they come before everything else in this file:
+**show it before you say it** ("Make it visual"), and **write like a person, in plain words**
+("Write like a person"). Read both before you write a page.
+
 ## Publishing
 
 `<skill-dir>` in every command below is the folder this SKILL.md is in: write its absolute path.
@@ -120,7 +124,25 @@ part of a very long page.
 
 ## Make it visual
 
-Reach for a picture wherever one explains better than words:
+The reader should get the point from the first screen, before they read a paragraph. A picture,
+a table or a checklist does that; a wall of text does not.
+
+- **Lead with the picture.** Most sections open with a diagram, a table, a checklist or a card,
+  and the words around it explain it. Keep prose to a short paragraph between visuals.
+- **Turn prose into structure.** Steps become a numbered list or a flowchart. Options become a
+  comparison table, or the same small diagram once per option, side by side. Things that happen
+  over time become a timeline. Numbers become a table or a sheet. A place becomes a place card.
+  Tasks become a checklist.
+- **One idea per diagram.** The sentence before it says what it shows ("Every request is checked
+  once, at the gateway"), so the reader knows what to look for.
+- **Draw how it works, not just its name.** Show the request going through the cache and out
+  again, not a box labelled "Cache". Give each connector a short verb: "sends", "reads",
+  "every 30s".
+- **Put the words in the picture.** A sentence that only describes the diagram ("The API sits
+  between the app and the database") belongs in the diagram as a label, not under it.
+- **Never use colour alone.** Say it with a label, a shape or a position too.
+
+What to draw:
 
 - **Flowcharts** for processes, decisions, user journeys and state machines.
 - **Architecture and system diagrams** for services, data flow and dependencies.
@@ -132,6 +154,63 @@ Reach for a picture wherever one explains better than words:
 A good page usually has at least one diagram. Make each one look designed: aligned, evenly
 spaced, consistently styled and legible at a glance. Never draw with ASCII characters. Read the
 grammar before you draw, and look at what you drew before you hand it over (see Diagrams).
+
+## Write like a person
+
+The page is for a person who wasn't in this conversation: the user next week, or whoever they
+send it to. Write the way a sharp colleague explains something to a friend: clear, warm, direct,
+and short. Not a brochure, not a report generator, not a chatbot.
+
+### Say it plainly
+
+- **Answer first.** The page's opening sentence says what it's about and what matters most. Each
+  section starts with its point, not a run-up to it.
+- **Headings that say something.** Where a section makes a point, its heading states it ("Tokens
+  are checked once, at the gateway"), not just the topic ("Authentication"). Sentence case, never
+  Title Case.
+- **Short sentences, one idea each.** Most under 20 words. Paragraphs of one to three sentences.
+- **Everyday words.** "Use", not "leverage" or "utilize". "Help", not "facilitate". "Is" and
+  "has", not "serves as" or "boasts". If a ten-year-old wouldn't know a word and a plainer one
+  exists, use the plainer one.
+- **Someone does something.** "The gateway checks the token", not "The token is validated".
+- **Concrete beats abstract.** A number, a name or an example says more than an adjective:
+  "loads in 200ms", not "blazing fast".
+- **Jargon gets explained, or replaced.** Explain a technical term the first time it appears, or
+  use a plain word instead. Spell out an abbreviation once.
+- **One name per thing.** Call it the same thing every time, by the name the reader sees on screen.
+- **Talk to the reader.** Use "you" and "we" where there's someone to talk to. Contractions are
+  fine ("it's", "don't").
+- **Say what you don't know once, plainly.** "We haven't picked a database yet." Don't hedge every
+  sentence ("could potentially", "may possibly").
+
+### Cut what only a machine writes
+
+These read as generated, and readers notice. Leave every one of them out:
+
+- **"Not X, but Y"** set against something nobody said ("It's not just a tool, it's a
+  platform"). State the point.
+- **Run-ups and closers.** "Let's dive in", "Here's the thing", "It's worth noting that", and a
+  one-line paragraph that repeats the one before it ("That's the real win.").
+- **Inflated words.** Pivotal, crucial, seamless, robust, comprehensive, cutting-edge,
+  game-changing, unlock, elevate, empower, leverage, delve, streamline, landscape, testament,
+  vibrant, nestled, stunning, rich (meaning "full of").
+- **Things in threes out of habit.** List as many as there really are.
+- **Em dashes.** Use a period, a comma, a colon or parentheses.
+- **Decoration.** Bold on every item, lists of bold labels with colons, emoji as bullets or
+  headings, arrows (→) as decoration, a rule between every section.
+- **Talking about the page instead of the subject.** "This document outlines…", "Below you'll
+  find…", "In this section we'll…". Just say the thing.
+- **Chat leftovers.** "I hope this helps", "Let me know if…", "Great question", "Here is a…". The
+  page is not a reply.
+- **A conclusion that repeats the page.** End on the last useful fact or the next step, not a
+  "Summary" or "Conclusion" that says it all again.
+
+### Read it as the reader before you publish
+
+Read the page as the person it's for, who wasn't here. Do they get the point from the first
+screen? Is there a sentence they'd skip? Cut it. Is there a paragraph a diagram, table or
+checklist would show faster? Make it one. Is there a word they'd have to look up? Change it.
+Your message to the user in the chat follows the same rules: a sentence or two, then the link.
 
 ## Show what Nootles can hold, where it fits
 
@@ -204,9 +283,9 @@ Each is a block of its own, never inside a `<p>`.
   <img src="https://…/three.jpg">
 </nt-album>
 
-<audio src="https://open.spotify.com/track/…" title="Song — Artist"></audio>
+<audio src="https://open.spotify.com/track/…" title="Song, by Artist"></audio>
 
-<video src="https://www.youtube.com/watch?v=…" title="Talk title — Speaker"></video>
+<video src="https://www.youtube.com/watch?v=…" title="Talk title, by Speaker"></video>
 
 <nt-location name="Ferry Building" address="1 Ferry Building, San Francisco, CA" at="37.7955,-122.3937">
   <note>Why this place, in your own words.</note>
