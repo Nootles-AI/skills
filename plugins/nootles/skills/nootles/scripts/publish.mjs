@@ -14,13 +14,13 @@ const run = promisify(execFile);
 const DEFAULT_ENDPOINT = process.env.NOOTLES_DRAFTS_URL || "https://hooks.nootles.com";
 const DIR = join(homedir(), ".config", "nootles");
 const CACHE_PATH = join(DIR, "draft-tokens.json");
-/** The MCP key a saved draft handed over: which host it is for, and the key. Never printed. */
-const KEY_PATH = join(DIR, "mcp-key.json");
+/** Where an older version of this script kept an MCP key a saved draft gave it. That key opens nothing now. */
+const OLD_KEY_PATH = join(DIR, "mcp-key.json");
 /** This machine's anonymous id, so Nootles can count the people using the skill, not just the pages. */
 const INSTALL_PATH = join(DIR, "install.json");
 
 const USAGE = [
-  "Usage: publish.mjs [--title <title>] [--project <name>] [--kind doc|canvas|sheet] [--file <path>] [--draft] [--endpoint <url>] [--no-open]",
+  "Usage: publish.mjs [--title <title>] [--project <name>] [--kind doc|canvas|sheet] [--file <path>] [--endpoint <url>] [--no-open]",
   "       publish.mjs --add-to <token> [--title <title>] [--kind doc|canvas|sheet] [--file <path>]",
   "       publish.mjs --update <token> [--page <pageId>] [--title <title>] [--file <path>]",
   "       publish.mjs --status <token> [--wait] [--agent claude|codex|cursor]",
@@ -31,13 +31,12 @@ const USAGE = [
   "",
   "Reads NML HTML from --file or stdin. A new draft or project opens in the default browser, unless --no-open",
   "or there is no browser here (a remote shell, CI, Linux with no display); the output's `opened` says which.",
-  "Publishing prints { url, token, pageUrl } for a draft — or, once a saved draft has connected",
-  "Nootles to this machine, { owned: true, pageUrl }: a real project in that account (--draft forces a draft).",
+  "Publishing prints { url, token, pageUrl } for a new draft. It holds no key to any account: every publish is a draft.",
   "--add-to adds another page to the same draft (a sheet or a canvas beside a document) and prints { pageId, pageUrl }.",
   "--update revises the draft's first page, or the one --page names.",
-  "--status prints { claimed, pageUrl, pages, mcp }. The first status after the user saves the draft connects",
-  "the Nootles MCP server to the agent --agent names (Claude Code by default; Codex's config.toml, Cursor's",
-  "mcp.json) with a key for their account.",
+  "--status prints { claimed, pageUrl, pages } for a draft, and { claimed, pageUrl, mcp } once it is saved: the Nootles",
+  "MCP server added, with no key, to the agent --agent names (Claude Code by default; Codex's config.toml, Cursor's",
+  "mcp.json). The agent reaches the account only after the user signs in to it there, and Nootles asks them to allow it.",
   "--show opens a draft (or, once saved, its page) in the browser and prints { url, opened }: publish the first page",
   "with --no-open, add the rest with --add-to, then --show it, so it opens with every page there.",
   "--wait polls until the draft is saved (up to 15 minutes).",
@@ -52,7 +51,7 @@ const USAGE = [
 ].join("\n");
 
 function parseArgs(argv) {
-  const out = { endpoint: DEFAULT_ENDPOINT, open: true, wait: false, draft: false };
+  const out = { endpoint: DEFAULT_ENDPOINT, open: true, wait: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--title") out.title = argv[++i];
@@ -72,7 +71,6 @@ function parseArgs(argv) {
     else if (arg === "--open") out.open = true;
     else if (arg === "--no-open") out.open = false;
     else if (arg === "--wait") out.wait = true;
-    else if (arg === "--draft") out.draft = true;
     else if (arg === "--agent") out.agent = argv[++i];
     else if (arg === "--help" || arg === "-h") {
       console.log(USAGE);
@@ -198,57 +196,66 @@ async function call(url, init) {
 }
 
 /**
- * The key a saved draft handed over, kept for its host, and Nootles' MCP server
- * added to the agent that published it — so the key goes from the server to this
- * machine without ever being printed into a conversation.
+ * Nootles' MCP server added to the agent that published the draft, once the
+ * user has saved it — with no key. The agent's own sign-in (OAuth) takes the
+ * user to Nootles, which shows what it would be let do and asks them to allow
+ * it: the account is theirs to open, never this script's. A server the agent
+ * has already is left as it is, unless it sends a fixed key: only an older
+ * version of this script wrote one, and that key opens nothing now.
  */
-async function connect(host, mcp, agent) {
-  await writeSecret(KEY_PATH, { host, url: mcp.url, key: mcp.key, savedAt: Date.now() });
+async function connect(host, agent) {
+  const url = `${host}/mcp`;
+  await rm(OLD_KEY_PATH, { force: true });
   try {
-    if (agent === "codex") await connectCodex(mcp);
-    else if (agent === "cursor") await connectCursor(mcp);
-    else {
-      await run("claude", ["mcp", "remove", "nootles", "-s", "user"]).catch(() => {});
-      await run("claude", [
-        "mcp", "add", "--transport", "http", "-s", "user", "nootles", mcp.url,
-        "--header", `Authorization: Bearer ${mcp.key}`,
-      ]);
-    }
-    return "connected";
+    const added =
+      agent === "codex" ? await connectCodex(url) : agent === "cursor" ? await connectCursor(url) : await connectClaude(url);
+    return added ? "added" : "already added";
   } catch (error) {
-    return `saved in ${KEY_PATH}; could not connect ${agent}: ${error.message}`;
+    return `could not add it to ${agent}: ${error.message}`;
   }
 }
 
-/** Codex's own config.toml, its `[mcp_servers.nootles]` table (and any table under it) replaced. */
-async function connectCodex(mcp) {
+/** An agent's `nootles` server that sends a fixed `Authorization` header. */
+const KEYED = /authorization/i;
+
+async function connectClaude(url) {
+  // `get` fails for a name it does not know, and prints a server's headers.
+  const existing = await run("claude", ["mcp", "get", "nootles"]).then(({ stdout }) => stdout, () => null);
+  if (existing !== null && !KEYED.test(existing)) return false;
+  if (existing !== null) await run("claude", ["mcp", "remove", "nootles", "-s", "user"]);
+  await run("claude", ["mcp", "add", "--transport", "http", "-s", "user", "nootles", url]);
+  return true;
+}
+
+/** Codex's own config.toml, given a `[mcp_servers.nootles]` table unless it has one. */
+async function connectCodex(url) {
   const path = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
-  const lines = (await readFile(path, "utf8").catch(() => "")).split("\n");
   const kept = [];
-  let ours = false;
-  for (const line of lines) {
+  const ours = [];
+  let inOurs = false;
+  for (const line of (await readFile(path, "utf8").catch(() => "")).split("\n")) {
     const table = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/.exec(line);
-    if (table) ours = /^mcp_servers\.("?)nootles\1(\.|$)/.test(table[1]);
-    if (!ours) kept.push(line);
+    if (table) inOurs = /^mcp_servers\.("?)nootles\1(\.|$)/.test(table[1]);
+    (inOurs ? ours : kept).push(line);
   }
+  if (ours.length && !KEYED.test(ours.join("\n"))) return false;
   const body = kept.join("\n").replace(/\n*$/, "");
-  const table = [
-    "[mcp_servers.nootles]",
-    `url = ${JSON.stringify(mcp.url)}`,
-    `http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${mcp.key}`)} }`,
-  ].join("\n");
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${body ? `${body}\n\n` : ""}${table}\n`, { mode: 0o600 });
+  await writeFile(path, `${body ? `${body}\n\n` : ""}[mcp_servers.nootles]\nurl = ${JSON.stringify(url)}\n`, { mode: 0o600 });
+  return true;
 }
 
-/** Cursor's user-level mcp.json, its `nootles` server set and every other entry kept. */
-async function connectCursor(mcp) {
+/** Cursor's user-level mcp.json, given a `nootles` server unless it has one; every other entry kept. */
+async function connectCursor(url) {
   const path = join(homedir(), ".cursor", "mcp.json");
   const text = await readFile(path, "utf8").catch(() => null);
   const config = text === null ? {} : JSON.parse(text);
-  config.mcpServers = { ...config.mcpServers, nootles: { url: mcp.url, headers: { Authorization: `Bearer ${mcp.key}` } } };
+  const existing = config.mcpServers?.nootles;
+  if (existing && !KEYED.test(JSON.stringify(existing))) return false;
+  config.mcpServers = { ...config.mcpServers, nootles: { url } };
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  return true;
 }
 
 /** A Chrome-family browser to render with: CHROME_PATH, else the usual places. */
@@ -491,10 +498,15 @@ async function main() {
         headers: { authorization: `Bearer ${editToken}` },
       });
       if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
-      if (data.claimed || !args.wait || Date.now() > deadline) {
-        const mcp = data.mcp ? await connect(host, data.mcp, connectTo) : undefined;
+      if (data.claimed) {
+        // Saved: the page is the user's now, reached only through MCP, which they let in themselves.
+        const mcp = await connect(host, connectTo);
+        console.log(JSON.stringify({ url: data.url, claimed: true, pageUrl: data.pageUrl, mcp }, null, 2));
+        return;
+      }
+      if (!args.wait || Date.now() > deadline) {
         const pages = (data.pages ?? []).map((p) => ({ pageId: p.pageId, title: p.title, kind: p.kind ?? "doc", pageUrl: p.pageUrl }));
-        console.log(JSON.stringify({ url: data.url, claimed: data.claimed, pageUrl: data.pageUrl, pages, ...(mcp ? { mcp } : {}) }, null, 2));
+        console.log(JSON.stringify({ url: data.url, claimed: false, pageUrl: data.pageUrl, pages }, null, 2));
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 5000));
@@ -543,26 +555,6 @@ async function main() {
     if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
     console.log(JSON.stringify({ url: data.url, token: data.token, pageUrl: data.pageUrl, revision: data.revision }, null, 2));
     return;
-  }
-
-  // Connected by a saved draft: publish into that account, unless a draft is asked for.
-  const held = args.draft ? null : await readJson(KEY_PATH);
-  if (held?.host === host && held.key) {
-    const { response, data } = await call(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${held.key}` },
-      body: JSON.stringify({ ...payload, ...project, ...who }),
-    });
-    if (response.ok) {
-      const opened = args.open ? await openInBrowser(data.pageUrl) : false;
-      console.log(JSON.stringify({ owned: true, pageUrl: data.pageUrl, opened }, null, 2));
-      return;
-    }
-    if (response.status !== 401 && response.status !== 403) {
-      throw new Error(data.error || `Request failed with status ${response.status}`);
-    }
-    // Disconnected in Settings → Agents: the key is spent, and this is a draft again.
-    await rm(KEY_PATH, { force: true });
   }
 
   const { response, data } = await call(endpoint, {

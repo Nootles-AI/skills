@@ -7,7 +7,7 @@ Ask your coding agent for an architecture doc, a flowchart, a UI mockup, a trip 
 - **Canvas boards** for mockups and wide layouts
 - **Spreadsheets** with real formulas
 
-When you want to keep it, **Save and share** in Nootles signs you in and moves the project into your account. From then on, the agent publishes straight into your account through the Nootles MCP server, which the skill connects for you.
+When you want to keep it, **Save and share** in Nootles signs you in and moves the project into your account. To let the agent keep editing it there, the skill adds the Nootles MCP server to your agent; you sign in to it, and Nootles asks you whether to allow it.
 
 ## Install
 
@@ -55,7 +55,7 @@ The skill runs one script, `scripts/publish.mjs` (Node 18 or later, no dependenc
 - keeps each draft's edit token in `~/.config/nootles/draft-tokens.json`;
 - fetches Nootles' drawing grammar from `https://hooks.nootles.com/drafts/grammar` before drawing;
 - to check its own drawings, renders a draft in headless Chrome (Chrome, Chromium, Edge or Brave; Node 22 or later) and saves screenshots to your temp folder, which the agent then reads;
-- once you save a draft, stores a key for your account in `~/.config/nootles/mcp-key.json` and connects the Nootles MCP server: `claude mcp add` in Claude Code, `[mcp_servers.nootles]` in `~/.codex/config.toml` in Codex, `mcpServers.nootles` in `~/.cursor/mcp.json` in Cursor. You can disconnect it at any time in Nootles under **Settings → Agents**.
+- once you save a draft, adds the Nootles MCP server to your agent, with no key: `claude mcp add` in Claude Code, `[mcp_servers.nootles]` in `~/.codex/config.toml` in Codex, `mcpServers.nootles` in `~/.cursor/mcp.json` in Cursor. It reaches your account only after you sign in to it and allow it on Nootles' own page, and you can disconnect it at any time under **Settings → Agents**. It never holds a key to your account itself: an entry that an older version set up with a key is replaced, and `~/.config/nootles/mcp-key.json` is deleted.
 
 Drafts nobody saves are deleted after 14 days.
 

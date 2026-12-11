@@ -38,8 +38,7 @@ EOF
 
 3. The script opens the draft in the user's default browser, prints
    `{ "url", "token", "pageUrl", "expiresAt", "opened" }`, and remembers the draft's edit token on
-   this machine. (Once a saved draft has connected this machine, it prints
-   `{ "owned": true, "pageUrl", "opened" }` instead; see "Once connected".)
+   this machine.
 4. Look at it (`--look`, under Diagrams) and fix what's wrong, then tell the user, as "What to tell
    the user" below says. With `"opened": true` it's already in their browser; with `"opened": false`
    (no browser on this machine, or `--no-open`), the link is how they open it. To revise the same
@@ -60,8 +59,8 @@ its title. Nothing else, unless something needs their attention.
 
 - **Link it by name**, as a Markdown link: `[Cursor-aware autocomplete](https://app.nootles.com/…)`.
   Never paste a bare URL.
-- **Never explain how it got there.** Drafts, tokens, keys, MCP, "connected", "your account", "not
-  a draft", "straight into", how long it lasts: none of it helps them. Say it only if they ask.
+- **Never explain how it got there.** Drafts, tokens, MCP, "connected", "your account", how long
+  it lasts: none of it helps them. Say it only if they ask.
 - **Never hand them a check you can do.** Look at the page yourself first (`--look`) and fix what
   you see. Only if you truly can't look, say so in a few words: "I couldn't preview the diagram,
   so give it a glance."
@@ -70,16 +69,14 @@ its title. Nothing else, unless something needs their attention.
 
 Not this:
 
-> I've put the plan in Nootles and opened it in your browser. Your machine is already connected,
-> so it went straight into your account as a project called Cursor-aware autocomplete, not as a
-> draft: https://app.nootles.com/p/k976htsx…?page=k57715rr…
+> I've put the plan in Nootles as a draft called Cursor-aware autocomplete and opened it in your
+> browser. It lasts 14 days unless you save it to your account: https://app.nootles.com/d/ntd_k976…
 >
-> I haven't seen the diagram rendered. The --look screenshot only works on drafts, not on pages
-> in your account, so check that its edges and labels sit cleanly.
+> I haven't seen the diagram rendered, so check that its edges and labels sit cleanly.
 
 This:
 
-> The plan is open in your browser: [Cursor-aware autocomplete](https://app.nootles.com/p/k976htsx…).
+> The plan is open in your browser: [Cursor-aware autocomplete](https://app.nootles.com/d/ntd_k976…).
 
 ### One page, unless it truly splits
 
@@ -121,30 +118,25 @@ their browser, and appears in that sidebar as it arrives; tell them its title. R
 ### After the user saves it
 
 When the user saves the draft (**Save and share**, or asking the Nootles assistant), it becomes a
-project in their own account: the same page, at the same `pageUrl`. The save also gives the Claude
-that published it a connection to that account.
+project in their own account: the same page, at the same `pageUrl`. The draft is closed then:
+`--update` and `--add-to` answer `"claimed": true` and change nothing. You go on in their account
+only through the Nootles MCP server, and only once they let you in.
 
-1. Run `node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --status <token> --wait`. It waits until the draft is saved, then
-   connects the **Nootles MCP server** to Claude Code by itself (`claude mcp add`, user scope) with a
-   key for the account. The key goes from Nootles to this machine without being printed. The output
-   says `"mcp": "connected"`.
-2. The `nootles` MCP tools load in the next session, or right away through `/mcp`. If they don't
-   appear, ask the user to run `/mcp`.
-3. Keep editing the saved page with `read_doc` and `edit_doc`, passing the `pageUrl` as `doc`. An MCP
-   edit arrives as a proposal the user keeps or discards in Nootles; say so when you make one.
-   `--update` on a saved draft answers `"claimed": true` and changes nothing.
+1. Run `node "${CLAUDE_SKILL_DIR}/scripts/publish.mjs" --status <token> --wait`. It waits until the
+   draft is saved, then adds the **Nootles MCP server** to Claude Code (`claude mcp add`, user
+   scope), with no key. The output says `"mcp": "added"`, or `"already added"`.
+2. Ask the user to run `/mcp`, choose **nootles** and sign in. Nootles shows them what you could do
+   in their account and asks them to allow it; nothing reaches it until they do. If **nootles**
+   isn't in that list yet, it will be in their next session.
+3. Then keep editing the saved page with `read_doc` and `edit_doc`, passing the `pageUrl` as `doc`.
+   An MCP edit arrives as a proposal the user keeps or discards in Nootles; say so when you make one.
 
-### Once connected
+### New work after a save
 
-From then on, `publish.mjs` publishes **straight into the user's account**: the same command and
-the same HTML, but the output is `{ "owned": true, "pageUrl" }`, a real project with no draft to
-save. It opens in their browser as a new draft does; with `"opened": false`, give them the
-`pageUrl`. Look at it with `--look --file` (see Diagrams), and revise it through MCP (`read_doc`,
-`edit_doc`), not `--update`. Tell the user about it exactly as you would a draft: the reply above
-doesn't change.
-It counts against their plan's project limit; if that's reached, say so. `--draft` publishes a draft
-anyway. If the user disconnects Claude in Settings → Agents, `publish.mjs` notices and goes back to
-drafts.
+`publish.mjs` holds no key to any account, so a new piece of work is always a new draft, published
+and told about as above; the user saves it with one press when they want to keep it. Revise a saved
+page through MCP (`read_doc`, `edit_doc`), not `--update`, and look at what you changed there with
+`--look --file` (see Diagrams).
 
 ### Name the project with `--project`
 
@@ -408,9 +400,8 @@ that clip, things that overlap or crowd, misalignment, uneven spacing and unread
 Fix what's wrong and publish again with `--update`. Two rounds is usually enough. Pass `--page`
 for a page added with `--add-to`.
 
-A page with no draft to open (one published into the user's account, `"owned": true`, or one you
-changed through MCP) is looked at through the HTML you wrote: pass it instead of a token, with
-the page's kind. It renders a private preview that's gone within the hour, and shows nothing to
+A page with no draft to open (a saved page you changed through MCP) is looked at through the HTML
+you wrote: pass it instead of a token, with the page's kind. It renders a private preview that's gone within the hour, and shows nothing to
 the user.
 
 ```bash
