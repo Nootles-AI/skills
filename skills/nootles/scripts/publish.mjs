@@ -27,6 +27,8 @@ const USAGE = [
   "       publish.mjs --look <token> [--page <pageId>]",
   "       publish.mjs --look [--kind doc|canvas] [--file <path>]",
   "       publish.mjs --show <token>",
+  "       publish.mjs --listen <token>",
+  '       publish.mjs --reply <token> <requestId> "<one line>" [--failed]',
   "       publish.mjs --grammar [--examples]",
   "",
   "Reads NML HTML from --file or stdin. A new draft or project opens in the default browser, unless --no-open",
@@ -40,6 +42,9 @@ const USAGE = [
   "--show opens a draft (or, once saved, its page) in the browser and prints { url, opened }: publish the first page",
   "with --no-open, add the rest with --add-to, then --show it, so it opens with every page there.",
   "--wait polls until the draft is saved (up to 15 minutes).",
+  "--listen (Claude Code only) waits up to 9 minutes for the user to ask for an edit from the draft's page, and prints",
+  "{ request: { requestId, ask, pageId, page, target } }, { request: null } when none came, or { stop } when to listen",
+  "no more. --reply answers a request in the page's box; --failed when the edit could not be made.",
   "--look renders the draft in headless Chrome and prints { shots: [{ path, of }] }: a PNG of each diagram",
   "on a document page, or of each frame on a canvas page, as a person sees it. Needs Chrome and Node 22+.",
   "--look with no token renders the HTML in --file (or stdin) instead, through a private preview that is",
@@ -64,6 +69,9 @@ function parseArgs(argv) {
     else if (arg === "--status") out.status = argv[++i];
     else if (arg === "--look") out.look = argv[i + 1] && !argv[i + 1].startsWith("-") ? argv[++i] : true;
     else if (arg === "--show") out.show = argv[++i];
+    else if (arg === "--listen") out.listen = argv[++i];
+    else if (arg === "--reply") out.reply = { token: argv[++i], requestId: argv[++i], text: argv[++i] };
+    else if (arg === "--failed") out.failed = true;
     else if (arg === "--grammar") out.grammar = true;
     else if (arg === "--examples") out.examples = true;
     else if (arg === "--edit-token") out.editToken = argv[++i];
@@ -101,9 +109,9 @@ async function writeSecret(path, value) {
   await writeFile(path, JSON.stringify(value, null, 2), { mode: 0o600 });
 }
 
-async function saveEditToken(token, editToken, pageUrl) {
+async function saveEditToken(token, editToken, pageUrl, publisherKey) {
   const cache = (await readJson(CACHE_PATH)) ?? {};
-  cache[token] = { editToken, ...(pageUrl ? { pageUrl } : {}), savedAt: Date.now() };
+  cache[token] = { editToken, ...(publisherKey ? { publisherKey } : {}), ...(pageUrl ? { pageUrl } : {}), savedAt: Date.now() };
   await writeSecret(CACHE_PATH, cache);
 }
 
@@ -111,6 +119,17 @@ async function editTokenFor(token, explicit) {
   const editToken = explicit || (await readJson(CACHE_PATH))?.[token]?.editToken;
   if (!editToken) throw new Error(`No edit token found for ${token}. Pass --edit-token <secret>.`);
   return editToken;
+}
+
+/**
+ * The draft's link as this machine opens it: with the publisher's key in the
+ * fragment, which the page keeps and takes out of the address bar. That tab,
+ * and no one the link is sent to, can ask this agent for an edit (`--listen`).
+ * Never printed: a link the user passes on must not carry it.
+ */
+async function publisherUrl(token, url) {
+  const key = (await readJson(CACHE_PATH))?.[token]?.publisherKey;
+  return key ? `${url}#k=${encodeURIComponent(key)}` : url;
 }
 
 /** The agent running this, by what each sets in its shell: Claude Code, Cursor, or Codex. */
@@ -306,6 +325,49 @@ function devtools(socketUrl) {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** How long one --listen waits before it exits, to be started again. */
+const LISTEN_MS = 9 * 60 * 1000;
+const LISTEN_EVERY_MS = 3000;
+
+/**
+ * Checks in for the draft's page every few seconds — which is what tells the
+ * page that this agent is listening — until the user asks for an edit there.
+ * Exits with it, with nothing at the end of the wait, or with why to stop.
+ */
+async function listen(endpoint, token, editToken) {
+  const deadline = Date.now() + LISTEN_MS;
+  let wait = LISTEN_EVERY_MS;
+  while (Date.now() < deadline) {
+    let answer = null;
+    try {
+      answer = await call(`${endpoint}/listen`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${editToken}` },
+        body: JSON.stringify({ token }),
+      });
+    } catch {
+      // The network blinked: try again, a little later each time.
+      wait = Math.min(wait * 2, 30000);
+    }
+    if (answer) {
+      const { response, data } = answer;
+      if (response.status === 429) {
+        wait = Math.max(LISTEN_EVERY_MS, Number(response.headers.get("retry-after") || 30) * 1000);
+      } else if (!response.ok) {
+        throw new Error(data.error || `Request failed with status ${response.status}`);
+      } else if (data.request) {
+        return { request: data.request };
+      } else if (data.stop) {
+        return { stop: data.stop };
+      } else {
+        wait = LISTEN_EVERY_MS;
+      }
+    }
+    await pause(Math.min(wait, Math.max(0, deadline - Date.now())));
+  }
+  return { request: null };
+}
+
 /**
  * The draft drawn as a person sees it, one PNG per diagram (a document page)
  * or per frame (a canvas page), for the model to look at what it made — words
@@ -459,7 +521,28 @@ async function main() {
     });
     if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
     const url = data.claimed ? data.pageUrl : data.url;
-    console.log(JSON.stringify({ url, opened: await openInBrowser(url) }, null, 2));
+    const opening = data.claimed ? url : await publisherUrl(args.show, url);
+    console.log(JSON.stringify({ url, opened: await openInBrowser(opening) }, null, 2));
+    return;
+  }
+
+  if (args.listen) {
+    if (!process.env.CLAUDECODE) throw new Error("--listen runs only in Claude Code, which can wait on it in the background.");
+    console.log(JSON.stringify(await listen(endpoint, args.listen, await editTokenFor(args.listen, args.editToken)), null, 2));
+    return;
+  }
+
+  if (args.reply) {
+    const { token, requestId, text } = args.reply;
+    if (!token || !requestId || text === undefined) throw new Error('Usage: publish.mjs --reply <token> <requestId> "<one line>" [--failed]');
+    const editToken = await editTokenFor(token, args.editToken);
+    const { response, data } = await call(`${endpoint}/reply`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${editToken}` },
+      body: JSON.stringify({ token, requestId, reply: text, failed: args.failed }),
+    });
+    if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
+    console.log(JSON.stringify({ ok: true }, null, 2));
     return;
   }
 
@@ -563,8 +646,8 @@ async function main() {
     body: JSON.stringify({ ...payload, ...project, ...who }),
   });
   if (!response.ok) throw new Error(data.error || `Request failed with status ${response.status}`);
-  await saveEditToken(data.token, data.editToken, data.pageUrl);
-  const opened = args.open ? await openInBrowser(data.url) : false;
+  await saveEditToken(data.token, data.editToken, data.pageUrl, data.publisherKey);
+  const opened = args.open ? await openInBrowser(await publisherUrl(data.token, data.url)) : false;
   console.log(JSON.stringify({ url: data.url, token: data.token, pageUrl: data.pageUrl, expiresAt: data.expiresAt, opened }, null, 2));
 }
 
